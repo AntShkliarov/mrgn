@@ -431,6 +431,17 @@ function narrativeIds(s: St): string[] {
   return state.statements.filter((x) => x.narrative === s.narrative && x.verdict === "pending").map((x) => x.id).concat(s.verdict === "pending" ? [] : [s.id]);
 }
 
+/**
+ * The key as if the keyboard were in a Latin layout. Shortcuts follow the physical key
+ * (ev.code), so A/D/E keep working with Ukrainian, Russian, Greek or any other layout.
+ */
+function keyOf(ev: KeyboardEvent): string {
+  const m = /^Key([A-Z])$/.exec(ev.code);
+  if (m) return ev.shiftKey ? m[1] : m[1].toLowerCase();
+  if (ev.code === "Slash" && ev.shiftKey) return "?";
+  return ev.key;
+}
+
 async function onKey(ev: KeyboardEvent): Promise<void> {
   if (editing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   if (helpEl.classList.contains("on")) {
@@ -440,7 +451,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
   }
   if (narrEl.classList.contains("on")) return narrKey(ev);
   const s = byId.get(order[cur]);
-  const k = ev.key;
+  const k = keyOf(ev);
   if (k === "?") return void helpEl.classList.add("on");
   if (k === "Enter" && ev.shiftKey) {
     ev.preventDefault();
@@ -622,9 +633,10 @@ function jumpNarr(i: number): void {
 
 function narrKey(ev: KeyboardEvent): void {
   ev.preventDefault();
-  if (ev.key === "Escape" || ev.key === "g") narrEl.classList.remove("on");
-  else if (ev.key === "ArrowDown" || ev.key === "j") narrSel = Math.min(narrNames.length - 1, narrSel + 1);
-  else if (ev.key === "ArrowUp" || ev.key === "k") narrSel = Math.max(0, narrSel - 1);
+  const k = keyOf(ev);
+  if (ev.key === "Escape" || k === "g") narrEl.classList.remove("on");
+  else if (ev.key === "ArrowDown" || k === "j") narrSel = Math.min(narrNames.length - 1, narrSel + 1);
+  else if (ev.key === "ArrowUp" || k === "k") narrSel = Math.max(0, narrSel - 1);
   else if (ev.key === "Enter") return jumpNarr(narrSel);
   paintNarr();
 }
