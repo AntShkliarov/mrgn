@@ -40,6 +40,7 @@ interface State {
   pieces: Piece[];
   statements: St[];
   spikes: Spike[];
+  elsewhere?: { file: string; total: number; answered: number }[];
 }
 interface Backend {
   mode: "http" | "mcp";
@@ -786,14 +787,31 @@ async function doFinish(comment: string): Promise<void> {
 const spikesEl = $("spikes");
 let spikeSel = 0;
 
-function openSpikes(): void {
-  if (!state.spikes.length) return toast("No spikes. Press S on a statement that needs research.");
+async function openSpikes(): Promise<void> {
+  // Load fresh: an agent may have added findings, or another tab or process changed spikes.
+  await refresh();
+  if (!state.spikes.length) {
+    const other = state.elsewhere ?? [];
+    if (!other.length) return toast("No spikes. Press S on a statement that needs research.");
+    const n = other.reduce((a, x) => a + x.total, 0);
+    $("spikeList").innerHTML =
+      `<p>No spikes in this document. ${n} in other document${n > 1 ? "s" : ""}:</p>` +
+      other.map((x) => `<div class="spike"><div class="txt">${esc(x.file)}</div><div class="muted">${x.total} spike${x.total > 1 ? "s" : ""}${x.answered ? `, ${x.answered} with findings` : ""} · open it with <code>mrgn ${esc(x.file)}</code></div></div>`).join("");
+    $("spikeHint").textContent = "Esc close · mrgn spikes lists them all";
+    spikesEl.classList.add("on");
+    spikesEl.classList.add("elsewhere");
+    return;
+  }
+  spikesEl.classList.remove("elsewhere");
+  $("spikeHint").innerHTML = spikeHintHtml;
   spikeSel = Math.max(0, state.spikes.findIndex((x) => x.id === order[cur]));
   // Only an MCP Apps host can take the brief straight into the agent's chat; a browser tab copies it.
   $("spikeP").textContent = backend.mode === "mcp" ? "P send to the agent" : "P copy research brief";
   paintSpikes();
   spikesEl.classList.add("on");
 }
+
+const spikeHintHtml = document.getElementById("spikeHint")?.innerHTML ?? "";
 
 function paintSpikes(): void {
   const label = { open: "open", claimed: "being researched", answered: "findings in" };
@@ -878,7 +896,7 @@ async function refresh(): Promise<void> {
       rerender(s.id);
       if (f.findings && s.verdict === "spike") toast(`Findings in for: ${s.raw.slice(0, 60)}…`);
     }
-    if (spikesEl.classList.contains("on")) paintSpikes();
+    if (spikesEl.classList.contains("on") && !spikesEl.classList.contains("elsewhere")) paintSpikes();
     bar();
   } catch {
     /* offline for a moment: try again on the next tick */

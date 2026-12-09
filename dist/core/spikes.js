@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { homeDir, enqueue } from "./queue.js";
-import { ReviewSession, spikesOf } from "./session.js";
-import { ledgerPathFor } from "./ledger.js";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { enqueue } from "./queue.js";
+import { ReviewSession, spikesOf, listSpikes } from "./session.js";
+export { listSpikes };
 function read(path) {
     try {
         return JSON.parse(readFileSync(path, "utf8"));
@@ -10,30 +10,6 @@ function read(path) {
     catch {
         return undefined;
     }
-}
-/**
- * Open spikes, each self-contained, for one file or for every document reviewed on this
- * machine (found through the ledger cache). Filter by status to find work to dispatch.
- */
-export function listSpikes(file, status) {
-    const files = [];
-    if (file)
-        files.push(resolve(file));
-    else {
-        const dir = join(homeDir(), "cache");
-        for (const f of existsSync(dir) ? readdirSync(dir) : []) {
-            const p = read(join(dir, f))?.path;
-            if (p && !files.includes(p) && existsSync(p))
-                files.push(p);
-        }
-    }
-    const out = [];
-    for (const f of files) {
-        const l = read(ledgerPathFor(f)) ?? undefined;
-        if (l)
-            out.push(...spikesOf(l, f));
-    }
-    return status ? out.filter((s) => s.status === status) : out;
 }
 export function findSpike(key) {
     const s = listSpikes().find((x) => x.key === key);

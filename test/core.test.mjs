@@ -245,3 +245,20 @@ test("a passage amended from several statements: the first carries it, the rest 
   assert.equal(rejectAll(marked), src);
   assert.equal(acceptAll(marked), "# T\n\nAlpha and beta are both partly true. Delta stays.\n");
 });
+
+test("the spikes view knows about spikes in other documents", async () => {
+  const { spikesElsewhere } = await import("../dist/core/session.js");
+  const dir = tmp();
+  const a = join(dir, "a.md");
+  const b = join(dir, "b.md");
+  writeFileSync(a, "# A\n\nAlpha is true. Beta is unclear.\n");
+  writeFileSync(b, "# B\n\nGamma holds.\n");
+  const sa = ReviewSession.open(a);
+  sa.decide(sa.statements.map((x) => x.id), "spike", undefined, "Source?");
+  const sb = ReviewSession.open(b);
+  const st = sb.uiState();
+  assert.equal(st.spikes.length, 0);
+  const other = st.elsewhere.find((x) => x.file === a);
+  assert.deepEqual(other, { file: a, total: 2, answered: 0 });
+  assert.ok(!spikesElsewhere(a).some((x) => x.file === a), "a document does not list itself");
+});

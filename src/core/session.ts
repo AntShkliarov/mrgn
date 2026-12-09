@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -52,6 +52,8 @@ export interface UiState {
   cursor?: string;
   comment?: string;
   spikes: (Spike & { brief: string })[];
+  /** Spikes in other documents on this machine, per file. */
+  elsewhere: { file: string; total: number; answered: number }[];
   pieces: Piece[];
   statements: UiStatement[];
   summary: Summary;
@@ -377,6 +379,7 @@ export class ReviewSession {
       }),
       summary: this.summary(),
       spikes: spikesOf(this.ledger(), this.path).map((sp) => ({ ...sp, brief: brief(sp) })),
+      elsewhere: spikesElsewhere(this.path),
     };
   }
 
@@ -426,6 +429,41 @@ export function spikesOf(l: Ledger, file = l.path ?? l.file): Spike[] {
           } satisfies Spike,
         ],
   );
+}
+
+/**
+ * Open spikes, each self-contained, for one file or for every document reviewed on this
+ * machine (found through the ledger cache). Filter by status to find work to dispatch.
+ */
+export function listSpikes(file?: string, status?: Spike["status"]): Spike[] {
+  const files: string[] = [];
+  if (file) files.push(resolve(file));
+  else {
+    const dir = join(homeDir(), "cache");
+    for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+      const p = readLedger(join(dir, f))?.path;
+      if (p && !files.includes(p) && existsSync(p)) files.push(p);
+    }
+  }
+  const out: Spike[] = [];
+  for (const f of files) {
+    const l = readLedger(ledgerPathFor(f));
+    if (l) out.push(...spikesOf(l, f));
+  }
+  return status ? out.filter((s) => s.status === status) : out;
+}
+
+/** Spikes in documents other than this one, counted per file, so the spikes view can point to them. */
+export function spikesElsewhere(path: string): { file: string; total: number; answered: number }[] {
+  const by = new Map<string, { file: string; total: number; answered: number }>();
+  for (const sp of listSpikes()) {
+    if (sp.file === path) continue;
+    const e = by.get(sp.file) ?? { file: sp.file, total: 0, answered: 0 };
+    e.total++;
+    if (sp.status === "answered") e.answered++;
+    by.set(sp.file, e);
+  }
+  return [...by.values()];
 }
 
 /** A self-contained task for a research sub-agent. */
