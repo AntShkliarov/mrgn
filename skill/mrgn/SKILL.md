@@ -35,6 +35,10 @@ Never approve, decline or amend on the person's behalf. Your job is to open the 
 5. If `outcome` is `research_needed` (exit 4), the person marked spikes: research them (next section). A spike is never an approval; leave those statements as they are until the person decides.
 6. If you rewrote substantial parts, offer another review round; unchanged sentences keep their verdicts.
 
+## A review already in progress
+
+If the person says they have a review open (started from their terminal, the queue or another agent), do not start another. `mrgn_open {path}` joins it and returns the same URL. Otherwise wait with `mrgn_result {path, wait_seconds: 300}` or `mrgn status <file> --wait 300`, then apply the result as above. Never pass `fresh` to get around an open review.
+
 ## Queue
 
 - `mrgn queue add a.md b.md --by <your-agent-name> --note "why"` or `mrgn_queue_add {paths, by, note}`

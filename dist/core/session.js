@@ -62,6 +62,7 @@ export class ReviewSession {
     cursor;
     waiters = [];
     listeners = [];
+    finishListeners = [];
     constructor(path, seg) {
         this.path = path;
         this.ledgerPath = ledgerPathFor(path);
@@ -112,6 +113,9 @@ export class ReviewSession {
     }
     onChange(fn) {
         this.listeners.push(fn);
+    }
+    onFinish(fn) {
+        this.finishListeners.push(fn);
     }
     /** Record a verdict for one or more statements. Pending clears a verdict (undo). */
     decide(ids, verdict, amendment, reason) {
@@ -260,6 +264,7 @@ export class ReviewSession {
         const w = this.waiters;
         this.waiters = [];
         w.forEach((f) => f());
+        this.finishListeners.forEach((f) => f(this));
         this.listeners.forEach((f) => f(this));
         return this.result();
     }

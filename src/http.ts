@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import type { ReviewSession } from "./core/session.js";
 import { VERDICTS } from "./core/ledger.js";
+import { registerLive, unregisterLive } from "./core/live.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -53,9 +54,18 @@ export class ReviewHttp {
 
   constructor(private host = "127.0.0.1", private wantedPort = 0) {}
 
+  /** Serve a session. Call after start(): the review is recorded as live so other agents can join it. */
   add(s: ReviewSession, fromQueue = false): void {
+    const first = !this.sessions.has(s.id);
     this.sessions.set(s.id, s);
     if (fromQueue) this.queueIds.add(s.id);
+    if (!this.port || s.finished) return;
+    try {
+      registerLive({ path: s.path, url: this.url(s), api: `http://${this.host}:${this.port}/api/s/${s.id}`, sessionId: s.id });
+    } catch {
+      /* joining is a convenience; the review works without it */
+    }
+    if (first) s.onFinish(() => unregisterLive(s.path, s.id));
   }
 
   queueUrl(): string {
@@ -79,6 +89,7 @@ export class ReviewHttp {
   }
 
   close(): void {
+    for (const s of this.sessions.values()) unregisterLive(s.path, s.id);
     this.server?.close();
     this.server = undefined;
   }

@@ -132,6 +132,7 @@ export class ReviewSession {
   cursor?: string;
   private waiters: (() => void)[] = [];
   private listeners: ((s: ReviewSession) => void)[] = [];
+  private finishListeners: ((s: ReviewSession) => void)[] = [];
 
   private constructor(path: string, seg: Segmented) {
     this.path = path;
@@ -180,6 +181,10 @@ export class ReviewSession {
 
   onChange(fn: (s: ReviewSession) => void): void {
     this.listeners.push(fn);
+  }
+
+  onFinish(fn: (s: ReviewSession) => void): void {
+    this.finishListeners.push(fn);
   }
 
   /** Record a verdict for one or more statements. Pending clears a verdict (undo). */
@@ -324,6 +329,7 @@ export class ReviewSession {
     const w = this.waiters;
     this.waiters = [];
     w.forEach((f) => f());
+    this.finishListeners.forEach((f) => f(this));
     this.listeners.forEach((f) => f(this));
     return this.result();
   }

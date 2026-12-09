@@ -6,14 +6,18 @@ import { ReviewSession, readResult, finalizeFile } from "./core/session.js";
 import { segment } from "./core/segment.js";
 import { ReviewHttp, openBrowser } from "./http.js";
 import { enqueue, dequeue, clearQueue, readQueue, setItem, nextQueued, pendingCount, queueFile } from "./core/queue.js";
+import { findLive, reachable, waitForResult } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 const HELP = `${APP_NAME} ${APP_VERSION}: review a Markdown document statement by statement.
 
 Usage
   ${APP_NAME} <file.md> [options]        Open the review stream and wait until it is finished
+                                       (joins the review if one is already open for this file)
   ${APP_NAME} review <file.md> [options] Same as above
   ${APP_NAME} segment <file.md>          Print the statements as JSON (id, line, headingPath, text)
-  ${APP_NAME} status <file.md>           Print the last result from <file>.mrgn.json
+  ${APP_NAME} status <file.md> [--wait [seconds]]
+                                       Print the last result from <file>.mrgn.json; --wait blocks
+                                       until the review finishes, wherever it was opened
   ${APP_NAME} finalize <file.md> [--out clean.md]
                                        Accept all marks and write clean Markdown
   ${APP_NAME} mcp                        Run the MCP server on stdio
@@ -61,7 +65,27 @@ function arg(args, name) {
 function print(obj) {
     process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
 }
+function summaryLine(r) {
+    return `${APP_NAME}: ${r.outcome} (${r.summary.approved} approved, ${r.summary.declined} declined, ${r.summary.amended} amended, ${r.summary.spike} spikes, ${r.summary.pending} pending)\n`;
+}
+/** Wait on a review that another process has open, instead of starting a second one. */
+async function joinLive(rec, args) {
+    process.stderr.write(`${APP_NAME}: ${rec.path} is already open for review (process ${rec.pid}); joining it\n${APP_NAME}: ${rec.url}\n`);
+    if (!args.includes("--no-open"))
+        openBrowser(rec.url);
+    const timeout = Number(arg(args, "--timeout") ?? 0);
+    const r = await Promise.race([waitForResult(rec.path, timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quitSignal().then(() => readResult(rec.path))]);
+    process.stderr.write(summaryLine(r));
+    print(r);
+    return r.exitCode;
+}
 async function review(file, args) {
+    const rec = findLive(resolve(file));
+    if (rec && (await reachable(rec))) {
+        if (args.includes("--fresh"))
+            throw new Error(`${rec.path} is open for review at ${rec.url}. Finish or stop that review before starting over with --fresh.`);
+        return joinLive(rec, args);
+    }
     const nf = arg(args, "--narratives");
     const narratives = nf ? JSON.parse(readFileSync(nf, "utf8")) : undefined;
     const s = ReviewSession.open(file, { narratives, fresh: args.includes("--fresh") });
@@ -85,7 +109,7 @@ async function review(file, args) {
         writeFileSync(s.path, s.markedDocument());
     http.close();
     const r = s.result();
-    process.stderr.write(`${APP_NAME}: ${r.outcome} (${r.summary.approved} approved, ${r.summary.declined} declined, ${r.summary.amended} amended, ${r.summary.pending} pending)\n`);
+    process.stderr.write(summaryLine(r));
     print(r);
     return r.exitCode;
 }
@@ -319,7 +343,10 @@ async function main(argv) {
             return 0;
         }
         case "status": {
-            const r = readResult(needFile(rest[0]));
+            const file = needFile(rest[0]);
+            const w = rest.indexOf("--wait");
+            const secs = w >= 0 ? Number(/^\d+$/.test(rest[w + 1] ?? "") ? rest[w + 1] : 0) : -1;
+            const r = secs < 0 ? readResult(file) : await waitForResult(resolve(file), secs > 0 ? secs * 1000 : 2 ** 31 - 1);
             print(r);
             return r.exitCode;
         }
