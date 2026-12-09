@@ -23,13 +23,11 @@ Any agent can hand you a document and get your verdicts back as data.</p>
 
 ## Why
 
-Agents now write the plans, specs and memos, and you have to stand behind every line. Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change. mrgn does something simpler: it splits the document into statements and asks you about each one.
+Agents write plans, specs and memos now, and you still have to stand behind every line. Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change. mrgn splits the document into statements and asks you about each one.
 
-- **One statement at a time.** The current sentence is sharp; the rest of the page fades back, like iA Writer's focus mode.
-- **Three keys.** <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. No mouse, no sidebars.
-- **A fourth for "I don't know yet".** <kbd>S</kbd> marks a spike: a question to research before you can decide. Send it to an agent, get the findings back next to the sentence.
-- **Plain files out.** Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), plus a JSON ledger an agent can act on.
-- **Any agent can call it.** MCP server (with an inline UI in Claude, ChatGPT, VS Code and Goose), a CLI with exit codes, and a ready-made skill.
+You see one statement at a time. The current sentence is sharp and the rest of the page fades back, like focus mode in iA Writer. You answer with a key: <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. When you can't decide without more information, <kbd>S</kbd> marks a spike, a question an agent can research while you keep reading.
+
+Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), and a JSON ledger beside it tells an agent what to change. Agents reach mrgn through an MCP server (with an inline UI in Claude, ChatGPT, VS Code and Goose), a command line that reports the outcome in its exit code, or a skill.
 
 ## Quick start
 
@@ -69,15 +67,21 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 
 You can also click any statement to jump to it.
 
-**What counts as a statement.** Each sentence of prose, in paragraphs, lists and quotes. Each row of a table, shown as a real table. Each code block, as one item. Headings, HTML and front matter stay on the page as context.
+### What counts as a statement
+
+Every sentence of prose is a statement, whether it sits in a paragraph, a list or a quote. So is each table row (shown as a real table) and each code block. Headings, HTML and front matter stay on the page as context.
 
 <p align="center"><img src="docs/media/table.png" alt="A table row amended from Feb 17 to Feb 24 with a reason, and a declined code block" width="880"></p>
 
-**Comments.** A verdict says *what* to keep; a comment says *where to go next*. Press <kbd>C</kbd> on any statement to leave a note (shown as ✎), approved or not: "check this date with legal", "this is the strongest point, lead with it". When you finish, mrgn asks for an overall comment on the document. The agent reads the overall comment and the notes before anything else.
+### Comments
+
+A verdict says what to keep. A comment says where to take the document next. Press <kbd>C</kbd> on any statement to leave a note (shown as ✎), approved or not: "check this date with legal", "this is the strongest point, lead with it". When you finish, mrgn asks for an overall comment on the document. The agent reads the overall comment and the notes before anything else.
 
 <p align="center"><img src="docs/media/overall.png" alt="The overall comment prompt shown when finishing a review" width="720"></p>
 
-**Spikes.** Some statements you can neither approve nor decline: "is 40% real?", "did legal sign off on this?". Press <kbd>S</kbd> and type the question. The statement stays open, marked `?`, and the review ends with exit code `4` so no agent mistakes it for approved.
+### Spikes
+
+Some statements you can neither approve nor decline: "is 40% real?", "did legal sign off on this?". Press <kbd>S</kbd> and type the question. The statement stays open, marked `?`, and the review ends with exit code `4` so no agent mistakes it for approved.
 
 <p align="center"><img src="docs/media/spikes.gif" alt="Marking two spikes with S, opening the spikes view with Shift+S, sending one to an agent, findings arriving, and amending the statement with them" width="880"></p>
 
@@ -103,9 +107,11 @@ mrgn spike claim k735ef63 --by researcher-1
 mrgn spike findings k735ef63 --by researcher-1 --text "214 of 610 requests (35%) ..."
 ```
 
-All open spikes are also kept in `~/.mrgn/spikes.json`, readable without mrgn. Spikes have no priorities, owners or due dates on purpose: they are questions, not tickets.
+All open spikes are also kept in `~/.mrgn/spikes.json`, readable without mrgn. Spikes have no priorities, owners or due dates. Each one holds a question and, later, an answer; planning the work stays in your task tracker.
 
-**Light and dark.** mrgn follows your system theme.
+### Light and dark
+
+mrgn follows your system theme.
 
 <p align="center"><img src="docs/media/review-dark.png" alt="The review stream in dark mode" width="880"></p>
 
@@ -113,7 +119,7 @@ All open spikes are also kept in `~/.mrgn/spikes.json`, readable without mrgn. S
 
 When you finish, mrgn writes two things next to your document.
 
-**1. The document, with your verdicts marked in place**
+### The document, with your verdicts marked in place
 
 ````markdown
 Atlas 2.0 ships on March 3. The release focuses on offline sync, which customers have requested more than any other feature. {~~Every paying team gets the update automatically.~>Every paying team can opt in from the admin console.~~}{>>Auto-update is not decided yet<<}
@@ -136,9 +142,13 @@ mrgn finalize launch-plan.md          # apply every mark, write clean Markdown
 mrgn finalize launch-plan.md --out launch-plan.clean.md
 ```
 
-**2. A ledger, `launch-plan.mrgn.json`**, with every statement's id, line, heading path, text, verdict, amendment, reason, comment and time, plus your overall comment. This is what agents read.
+### A ledger beside it
 
-**Nothing is lost.** Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
+`launch-plan.mrgn.json` holds every statement's id, line, heading path, text, verdict, amendment, reason, comment and time, plus your overall comment. Agents read this file.
+
+### Stopping and resuming
+
+Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
 
 ## The review queue
 
@@ -157,7 +167,7 @@ Agents add with `mrgn queue add <file> --by <agent-name>` or the `mrgn_queue_add
 
 ## For agents
 
-Three ways in, one result format out.
+Agents can use mrgn through the MCP server, the command line or the skill. All three return the same result.
 
 ### MCP server
 
@@ -201,11 +211,11 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 | `3` | Error |
 | `4` | Spikes open: research needed before the person can decide |
 
-`mrgn status <file>` prints the last result with the same codes; add `--wait [seconds]` to block until the review finishes. `mrgn segment <file>` prints the statements. `mrgn spikes` and `mrgn spike` work with spikes (see [Spikes](#reviewing)).
+`mrgn status <file>` prints the last result with the same codes; add `--wait [seconds]` to block until the review finishes. `mrgn segment <file>` prints the statements. `mrgn spikes` and `mrgn spike` work with spikes (see [Spikes](#spikes)).
 
 ### Join a review in progress
 
-Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Just ask it to wait for your review of that file. There is only ever one review of a file at a time, and everyone joins it:
+Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Ask it to wait for your review of that file. A file has one open review at a time, and every agent and terminal joins that one:
 
 - `mrgn_open` on a file that is already open returns the same review and URL. In hosts with MCP Apps the inline view drives that same review.
 - `mrgn_result {path, wait_seconds}` and `mrgn status <file> --wait` wait until you finish, wherever the review was opened.
