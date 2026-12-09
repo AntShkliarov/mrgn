@@ -51,6 +51,8 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>D</kbd> | Decline. Type a reason and press Enter, or Esc to skip the reason |
 | <kbd>E</kbd> | Amend: rewrite the statement in place. Enter saves; in a code block, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
 | <kbd>R</kbd> | Add or change the reason |
+| <kbd>C</kbd> | Comment on the statement: a note to pivot on after the review, whatever the verdict |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Overall comment on the document |
 | <kbd>X</kbd> | Back to pending |
 | <kbd>U</kbd> | Undo |
 | <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
@@ -66,6 +68,10 @@ You can also click any statement to jump to it.
 **What counts as a statement.** Each sentence of prose, in paragraphs, lists and quotes. Each row of a table, shown as a real table. Each code block, as one item. Headings, HTML and front matter stay on the page as context.
 
 <p align="center"><img src="docs/media/table.png" alt="A table row amended from Feb 17 to Feb 24 with a reason, and a declined code block" width="880"></p>
+
+**Comments.** A verdict says *what* to keep; a comment says *where to go next*. Press <kbd>C</kbd> on any statement to leave a note (shown as ✎), approved or not: "check this date with legal", "this is the strongest point, lead with it". When you finish, mrgn asks for an overall comment on the document. The agent reads the overall comment and the notes before anything else.
+
+<p align="center"><img src="docs/media/overall.png" alt="The overall comment prompt shown when finishing a review" width="720"></p>
 
 **Light and dark.** mrgn follows your system theme.
 
@@ -91,14 +97,14 @@ atlas deploy --channel beta --percent 5
 --}{>>Start at 1%, not 5%<<}
 ````
 
-Approved and pending statements are left as they are. Editors with CriticMarkup support (MultiMarkdown, Marked, Obsidian plugins such as Commentator) show these marks; everywhere else they read as plain text. When you are done:
+Approved and pending statements are left as they are. A comment on a sentence highlights it, `{==sentence==}{>>your note<<}`, and the overall comment goes at the top of the file as `{>>mrgn review: ...<<}`. Editors with CriticMarkup support (MultiMarkdown, Marked, Obsidian plugins such as Commentator) show these marks; everywhere else they read as plain text. When you are done:
 
 ```sh
 mrgn finalize launch-plan.md          # apply every mark, write clean Markdown
 mrgn finalize launch-plan.md --out launch-plan.clean.md
 ```
 
-**2. A ledger, `launch-plan.mrgn.json`**, with every statement's id, line, heading path, text, verdict, amendment, reason and time. This is what agents read.
+**2. A ledger, `launch-plan.mrgn.json`**, with every statement's id, line, heading path, text, verdict, amendment, reason, comment and time, plus your overall comment. This is what agents read.
 
 **Nothing is lost.** Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
 
@@ -142,7 +148,7 @@ Claude Desktop, Cursor, VS Code and other MCP hosts:
 | Tool | What it does |
 |---|---|
 | `mrgn_open` | Open a review of a file. Hosts with [MCP Apps](https://blog.modelcontextprotocol.io/posts/2026-01-26-mcp-apps/) show it right in the chat; others get a browser tab. Returns the URL either way |
-| `mrgn_result` | The outcome, the counts, and every declined or amended statement with its reason. `wait_seconds` blocks until you finish |
+| `mrgn_result` | The outcome, the counts, every declined or amended statement with its reason, your overall comment and notes. `wait_seconds` blocks until you finish |
 | `mrgn_segment` | The list of statements with ids, so an agent can tag narratives first |
 | `mrgn_finalize` | Apply all marks and write clean Markdown |
 | `mrgn_queue_add` / `mrgn_queue_list` | Queue documents for later, check their status |
@@ -155,7 +161,7 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Every statement approved |
+| `0` | Every statement approved (there may still be comments to act on) |
 | `1` | At least one declined or amended |
 | `2` | Not finished: statements still pending |
 | `3` | Error |
@@ -186,6 +192,7 @@ Long documents argue a few things over and over. An agent can tag each statement
   "outcome": "changes_requested",
   "exitCode": 1,
   "summary": { "total": 16, "approved": 12, "declined": 2, "amended": 2, "pending": 0 },
+  "comment": "Solid plan. Add a rollback section and move GA by a week if beta slips.",
   "changes": [
     {
       "id": "s0yq8nx4",
@@ -196,8 +203,12 @@ Long documents argue a few things over and over. An agent can tag each statement
       "reason": "We have no data for this"
     }
   ],
+  "notes": [
+    { "id": "s1c0f9ab", "line": 3, "text": "Atlas 2.0 ships on March 3.", "verdict": "approved",
+      "comment": "Confirm the date with the release team" }
+  ],
   "pending": [],
-  "next": "Apply the changes: drop declined statements, use the amendment text for amended ones..."
+  "next": "Apply the changes: ... Read the overall comment and the notes first: they say where to take the document next."
 }
 ```
 

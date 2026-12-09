@@ -48,6 +48,10 @@ tr.st.cur { background: var(--sel); }
 tr.st.amended { text-decoration: none; }
 .st.code { display: inline-block; width: 100%; font-size: 15px; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
 .st.code.cur { background: var(--sel); }
+.st .note { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); font-style: italic; text-decoration: none; }
+.st .note .t { display: none; }
+.st.cur .note .t { display: inline; }
+tr.st.cur .note { display: block; font-size: 13px; }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
 tr.st.cur .why { display: block; font-size: 13px; }
@@ -70,7 +74,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 #bar b { color: var(--ink); font-weight: 600; }
 #bar .acc { color: var(--accent); }
 .overlay {
-  position: fixed; inset: 0; background: var(--bg); opacity: .97; display: none;
+  position: fixed; inset: 0; z-index: 10; background: var(--bg); display: none;
   align-items: center; justify-content: center; padding: 24px; overflow: auto;
 }
 .overlay.on { display: flex; }
@@ -97,6 +101,8 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <div><kbd>D</kbd><span>decline <span class="muted">then a reason, or Esc to skip it</span></span></div>
   <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves, in code ⌘/Ctrl+Enter</span></span></div>
   <div><kbd>R</kbd>add or edit the reason</div>
+  <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
+  <div><kbd>⇧C</kbd>overall comment on the document</div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
   <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
@@ -107,6 +113,11 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <div><kbd>⇧Enter</kbd>finish the review</div>
   <div><kbd>?</kbd>this help</div>
 </div></div>
+<div class="overlay" id="overall"><div class="box">
+  <h2>Overall comment</h2>
+  <p class="muted" style="margin-top:-.6em">What should happen next with this document? Optional; the agent reads it first.</p>
+  <textarea id="overallText" class="edit" rows="5"></textarea>
+  <p class="muted" id="overallHint"></p></div></div>
 <div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
   <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
 <script>/*APP*/</script>

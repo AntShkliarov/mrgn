@@ -11,10 +11,12 @@ interface St {
   verdict: Verdict;
   amendment?: string;
   reason?: string;
+  comment?: string;
 }
 type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
 interface State {
   cursor?: string;
+  comment?: string;
   sessionId: string;
   file: string;
   path: string;
@@ -26,7 +28,8 @@ interface Backend {
   mode: "http" | "mcp";
   load(): Promise<State>;
   decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string): Promise<void>;
-  finish(st: State): Promise<void>;
+  finish(st: State, comment: string): Promise<void>;
+  comment(id: string | undefined, text: string): Promise<void>;
   cursor(id: string): Promise<void>;
 }
 
@@ -60,7 +63,8 @@ function httpBackend(api: string): Backend {
     mode: "http",
     load: async () => (await fetch(api + "/state")).json(),
     decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
-    finish: async () => void (await post("/finish", {})),
+    finish: async (_st, comment) => void (await post("/finish", { comment })),
+    comment: async (id, text) => void (await post("/comment", { id, text })),
     cursor: async (id) => void (await post("/cursor", { id })),
   };
 }
@@ -81,8 +85,9 @@ function mcpBackend(): Promise<Backend> {
         if (r.isError) throw new Error(String((r.content?.[0] as any)?.text ?? "Could not save"));
       },
       cursor: async (id) => void (await app.callServerTool({ name: `${toolPrefix}_ui_cursor`, arguments: { session_id: sessionId, id } })),
-      finish: async (st) => {
-        await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId } });
+      comment: async (id, text) => void (await app.callServerTool({ name: `${toolPrefix}_ui_comment`, arguments: { session_id: sessionId, id, text } })),
+      finish: async (st, comment) => {
+        await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId, comment } });
         const s = summary();
         try {
           await app.sendMessage({
@@ -90,7 +95,7 @@ function mcpBackend(): Promise<Backend> {
             content: [
               {
                 type: "text",
-                text: `I finished reviewing ${st.path}: ${s.approved} approved, ${s.declined} declined, ${s.amended} amended, ${s.pending} pending. Get the verdicts with ${toolPrefix}_result and apply them.`,
+                text: `I finished reviewing ${st.path}: ${s.approved} approved, ${s.declined} declined, ${s.amended} amended, ${s.pending} pending.${comment.trim() ? ` My overall comment: ${comment.trim()}` : ""} Get the verdicts and my notes with ${toolPrefix}_result and apply them.`,
               },
             ],
           });
@@ -162,6 +167,10 @@ function cells(row: string): string[] {
   return out;
 }
 
+function noteHtml(s: St): string {
+  return s.comment ? ` <span class="note">✎<span class="t"> ${esc(s.comment)}</span></span>` : "";
+}
+
 function rowHtml(s: St): string {
   const old = cells(s.raw);
   const neu = s.verdict === "amended" && s.amendment !== undefined ? (s.amendment.includes("|") ? cells(s.amendment) : [s.amendment.trim()]) : undefined;
@@ -173,7 +182,7 @@ function rowHtml(s: St): string {
     const w = neu?.[i] ?? (neu ? "" : o);
     tds.push(neu && o !== w ? `<span class="old">${inline(o)}</span>${o && w ? " " : ""}<span class="new">${inline(w)}</span>` : inline(o));
   }
-  const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
+  const why = (s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
   return tds.map((t, i) => `<td style="text-align:${align[i] ?? "left"}"><span class="c">${t}</span>${i === n - 1 ? why : ""}</td>`).join("");
 }
 
@@ -182,11 +191,11 @@ const tableAlign = new Map<string, string[]>();
 function stmtHtml(s: St): string {
   if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
-    const why = s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "";
+    const why = (s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "") + (s.comment ? "\n" + noteHtml(s).trim() : "");
     if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
     return `<span class="c">${esc(s.raw)}</span>${why}`;
   }
-  const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
+  const why = (s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
   if (s.verdict === "amended") return `<span class="old">${inline(s.raw)}</span> <span class="new">${inline(s.amendment ?? "")}</span>${why}`;
   return `<span class="c">${inline(s.raw)}</span>${why}`;
 }
@@ -264,6 +273,10 @@ function summary() {
   return s;
 }
 
+function notes(): number {
+  return state.statements.filter((x) => x.comment).length + (state.comment ? 1 : 0);
+}
+
 function bar(): void {
   const s = summary();
   const done = s.total - s.pending;
@@ -273,6 +286,7 @@ function bar(): void {
     `<span><b>${done}</b> of ${s.total} reviewed</span>`,
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
+    notes() ? `<span>✎ ${notes()}</span>` : "",
     queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
     st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
     state.finished
@@ -348,12 +362,12 @@ function placeAfter(anchor: HTMLElement, node: HTMLElement): () => void {
 }
 
 /** Inline one-line prompt for a reason, placed right after the statement. */
-function askReason(anchor: HTMLElement, initial = ""): Promise<string | null> {
+function askReason(anchor: HTMLElement, initial = "", placeholder = "reason, optional (Enter to save, Esc to skip)"): Promise<string | null> {
   editing = true;
   return new Promise((res) => {
     const inp = document.createElement("input");
     inp.className = "reason";
-    inp.placeholder = "reason, optional (Enter to save, Esc to skip)";
+    inp.placeholder = placeholder;
     inp.value = initial;
     const remove = placeAfter(anchor, inp);
     inp.focus();
@@ -478,6 +492,20 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
       if (reason) apply([s.id], "amended", text, reason, false);
       return nextPending();
     }
+    case "c": {
+      ev.preventDefault();
+      const text = await askReason(el(s.id)!, s.comment ?? "", "comment to pivot on after the review (Enter to save, Esc to cancel)");
+      if (text !== null) {
+        s.comment = text || undefined;
+        rerender(s.id);
+        bar();
+        saving = saving.then(() => backend.comment(s.id, text)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+      }
+      return focusCur();
+    }
+    case "C":
+      ev.preventDefault();
+      return void overallComment(false);
     case "r": {
       if (s.verdict === "pending") return toast("Decide first, then add a reason");
       ev.preventDefault();
@@ -509,9 +537,44 @@ async function finish(): Promise<void> {
     return toast(`${s.pending} still pending. ⇧Enter again to finish anyway`);
   }
   finishArmed = false;
+  await overallComment(true);
+}
+
+/** The overall comment: what the agent should do next. On finish, Enter also finishes the review. */
+function overallComment(finishing: boolean): Promise<void> {
+  editing = true;
+  const box = $("overall");
+  const ta = $<HTMLTextAreaElement>("overallText");
+  $("overallHint").textContent = finishing ? "Enter finishes the review · Shift+Enter new line · Esc back to the review" : "Enter saves · Shift+Enter new line · Esc cancels";
+  ta.value = state.comment ?? "";
+  box.classList.add("on");
+  ta.focus();
+  return new Promise((res) => {
+    const close = () => {
+      box.classList.remove("on");
+      ta.onkeydown = null;
+      editing = false;
+      scrollEl.focus();
+      res();
+    };
+    ta.onkeydown = (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Escape") return close();
+      if (ev.key !== "Enter" || ev.shiftKey) return;
+      ev.preventDefault();
+      const text = ta.value.trim();
+      state.comment = text || undefined;
+      close();
+      if (finishing) void doFinish(text);
+      else saving = saving.then(() => backend.comment(undefined, text)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+    };
+  });
+}
+
+async function doFinish(comment: string): Promise<void> {
   try {
     await saving;
-    await backend.finish(state);
+    await backend.finish(state, comment);
     state.finished = true;
     bar();
     toast("Review finished");

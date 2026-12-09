@@ -19,6 +19,8 @@ export interface LedgerEntry {
   amendment?: string;
   reason?: string;
   decidedAt?: string;
+  /** A note to pivot on after the review, independent of the verdict. */
+  comment?: string;
 }
 
 export interface Summary {
@@ -41,6 +43,8 @@ export interface Ledger {
   status: "in_review" | "finished";
   /** Absolute path of the reviewed file (used by the cache). */
   path?: string;
+  /** The person's overall comment on the document. */
+  comment?: string;
   /** Statement the person was on when they last moved, to resume there. */
   cursor?: string;
   outcome: Outcome;

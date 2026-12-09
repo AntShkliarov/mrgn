@@ -97,7 +97,7 @@ export class ReviewHttp {
             const boot = `<script>window.__MRGN_BOOT__=${JSON.stringify({ api: `/api/s/${s.id}`, queue: this.queueIds.has(s.id) ? this.queueInfo?.() ?? true : undefined })}</script>`;
             return send(res, 200, uiHtml().replace("<!--BOOT-->", boot), "text/html; charset=utf-8");
         }
-        const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish|cursor)$/.exec(u.pathname);
+        const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish|cursor|comment)$/.exec(u.pathname);
         if (!api)
             return send(res, 404, { error: "Not found" });
         const s = this.sessions.get(api[1]);
@@ -108,6 +108,13 @@ export class ReviewHttp {
         if (req.method !== "POST")
             return send(res, 405, { error: "POST only" });
         const b = await body(req);
+        if (api[2] === "comment") {
+            if (b.id)
+                s.comment(String(b.id), String(b.text ?? ""));
+            else
+                s.setDocComment(String(b.text ?? ""));
+            return send(res, 200, { ok: true });
+        }
         if (api[2] === "cursor") {
             s.setCursor(String(b.id));
             return send(res, 200, { ok: true });
@@ -118,6 +125,8 @@ export class ReviewHttp {
             s.decide(Array.isArray(b.ids) ? b.ids : [b.id], b.verdict, b.amendment, b.reason);
             return send(res, 200, s.uiState());
         }
+        if (typeof b.comment === "string")
+            s.setDocComment(b.comment);
         s.finish();
         return send(res, 200, s.uiState());
     }

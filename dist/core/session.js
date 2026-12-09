@@ -34,6 +34,8 @@ export class ReviewSession {
     ledgerPath;
     seg;
     decisions = {};
+    comments = {};
+    docComment;
     narratives = {};
     createdAt;
     finished = false;
@@ -57,6 +59,7 @@ export class ReviewSession {
         if (prior) {
             s.createdAt = prior.createdAt;
             s.cursor = prior.cursor;
+            s.docComment = prior.comment;
             const ids = new Set(s.seg.statements.map((x) => x.id));
             // Re-anchor by text: ids are hashes of the normalised statement text.
             for (const e of prior.statements ?? []) {
@@ -66,6 +69,8 @@ export class ReviewSession {
                     s.decisions[e.id] = { verdict: e.verdict, amendment: e.amendment, reason: e.reason, decidedAt: e.decidedAt };
                 if (e.narrative)
                     s.narratives[e.id] = e.narrative;
+                if (e.comment)
+                    s.comments[e.id] = e.comment;
             }
         }
         if (opts.narratives)
@@ -106,6 +111,22 @@ export class ReviewSession {
         this.saveLedger();
         this.listeners.forEach((f) => f(this));
     }
+    /** A note on a statement; empty text removes it. */
+    comment(id, text) {
+        if (!this.seg.statements.some((s) => s.id === id))
+            throw new Error(`Unknown statement id: ${id}`);
+        if (text.trim())
+            this.comments[id] = text.trim();
+        else
+            delete this.comments[id];
+        this.saveLedger();
+        this.listeners.forEach((f) => f(this));
+    }
+    /** The overall comment on the document; empty text removes it. */
+    setDocComment(text) {
+        this.docComment = text.trim() || undefined;
+        this.saveLedger();
+    }
     /** Remember where the person is, so a reopened review resumes there. */
     setCursor(id) {
         if (!this.seg.statements.some((s) => s.id === id) || id === this.cursor)
@@ -130,6 +151,7 @@ export class ReviewSession {
                 amendment: d?.amendment,
                 reason: d?.reason,
                 decidedAt: d?.decidedAt,
+                comment: this.comments[s.id],
             };
         });
         const summary = summarize(statements);
@@ -137,6 +159,7 @@ export class ReviewSession {
             ...newLedgerHeader(basename(this.path), this.seg.sourceHash, this.createdAt),
             status: this.finished ? "finished" : "in_review",
             path: this.path,
+            comment: this.docComment,
             cursor: this.cursor,
             outcome: outcomeOf(summary),
             summary,
@@ -157,7 +180,7 @@ export class ReviewSession {
     }
     /** The document with verdicts written in as CriticMarkup. */
     markedDocument() {
-        return renderCritic(this.seg, this.decisions);
+        return renderCritic(this.seg, this.decisions, this.comments, this.docComment);
     }
     /** End the review: write CriticMarkup into the file and the ledger beside it. */
     finish() {
@@ -192,6 +215,7 @@ export class ReviewSession {
             path: this.path,
             finished: this.finished,
             cursor: this.cursor,
+            comment: this.docComment,
             pieces: this.seg.pieces,
             statements: this.seg.statements.map((s) => {
                 const d = this.decisions[s.id];
@@ -205,6 +229,7 @@ export class ReviewSession {
                     verdict: d?.verdict ?? "pending",
                     amendment: d?.amendment,
                     reason: d?.reason,
+                    comment: this.comments[s.id],
                 };
             }),
             summary: this.summary(),
@@ -218,12 +243,14 @@ export function resultFromLedger(l, path, ledgerPath) {
     const outcome = outcomeOf(l.summary);
     const changes = l.statements.filter((s) => s.verdict === "declined" || s.verdict === "amended");
     const pending = l.statements.filter((s) => s.verdict === "pending").map((s) => ({ id: s.id, line: s.line, text: s.text }));
-    const next = outcome === "approved"
+    const notes = l.statements.filter((s) => s.comment);
+    const pivot = l.comment || notes.length ? " Read the overall comment and the notes first: they say where to take the document next." : "";
+    const next = (outcome === "approved"
         ? "Every statement was approved. Nothing to change."
         : outcome === "changes_requested"
             ? "Apply the changes: drop declined statements, use the amendment text for amended ones, and treat each reason as an instruction for any rewrite. The file already carries these as CriticMarkup; run finalize for clean Markdown."
-            : `The review is not finished: ${pending.length} statement(s) still pending. Ask the person to finish, or act only on the decided ones.`;
-    return { file: path, ledger: ledgerPath, status: l.status, outcome, exitCode: exitCodeOf(outcome), summary: l.summary, changes, pending, next };
+            : `The review is not finished: ${pending.length} statement(s) still pending. Ask the person to finish, or act only on the decided ones.`) + pivot;
+    return { file: path, ledger: ledgerPath, status: l.status, outcome, exitCode: exitCodeOf(outcome), summary: l.summary, comment: l.comment, changes, notes, pending, next };
 }
 /** Read the result of a past review from its ledger, without opening a session. */
 export function readResult(file) {

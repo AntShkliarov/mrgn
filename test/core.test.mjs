@@ -151,3 +151,34 @@ test("an interrupted review resumes: verdicts and position come back, from the c
   assert.equal(fromCache.uiState().cursor, c);
   assert.equal(ReviewSession.open(f, { fresh: true }).summary().pending, fromCache.statements.length);
 });
+
+test("comments: statement notes and an overall comment reach the file, the ledger and the result", () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  const src = "# Plan\n\nWe launch in March. Sales will double.\n\n| A | B |\n|---|---|\n| x | y |\n";
+  writeFileSync(f, src);
+  const s = ReviewSession.open(f);
+  const [launch, sales, row] = s.statements.map((x) => x.id);
+  s.decide([launch, row], "approved");
+  s.decide([sales], "declined", undefined, "No basis");
+  s.comment(launch, "Check the date with legal");
+  s.comment(sales, "Maybe reframe as a goal");
+  s.comment(row, "Add a source column");
+  s.setDocComment("Too optimistic overall. Rewrite the sales section around risks.");
+  const r = s.finish();
+  assert.equal(r.comment, "Too optimistic overall. Rewrite the sales section around risks.");
+  assert.deepEqual(r.notes.map((n) => n.comment), ["Check the date with legal", "Maybe reframe as a goal", "Add a source column"]);
+  assert.match(r.next, /overall comment/);
+  const marked = readFileSync(f, "utf8");
+  assert.equal(
+    marked,
+    "{>>mrgn review: Too optimistic overall. Rewrite the sales section around risks.<<}\n\n# Plan\n\n{==We launch in March.==}{>>Check the date with legal<<} {--Sales will double.--}{>>No basis<<}{>>Maybe reframe as a goal<<}\n\n| A | B |\n|---|---|\n| x | y |\n",
+  );
+  assert.equal(rejectAll(marked), src);
+  assert.equal(acceptAll(marked), "# Plan\n\nWe launch in March.\n\n| A | B |\n|---|---|\n| x | y |\n");
+  const again = ReviewSession.open(f);
+  assert.equal(again.docComment, r.comment);
+  assert.equal(again.uiState().statements[0].comment, "Check the date with legal");
+  s.comment(launch, "");
+  assert.equal(s.result().notes.length, 2);
+});

@@ -19,7 +19,7 @@ Workflow:
 2. Call ${APP_NAME}_open with the file path. In hosts with MCP Apps the review appears inline; otherwise give the person the returned URL (a browser tab is opened on this machine).
 3. Call ${APP_NAME}_result with wait_seconds to block until the person finishes (repeat while outcome is "incomplete" and status is "in_review").
 Not urgent? ${APP_NAME}_queue_add puts files in the person's review queue instead; check back with ${APP_NAME}_queue_list or ${APP_NAME}_result.
-4. Act on the result: drop declined statements, use amendment text for amended ones, treat reasons as instructions. The file already holds CriticMarkup; ${APP_NAME}_finalize writes clean Markdown.
+4. Act on the result: read the overall comment and the notes first (they say where to take the document next), then drop declined statements, use amendment text for amended ones, treat reasons as instructions. The file already holds CriticMarkup; ${APP_NAME}_finalize writes clean Markdown.
 Never decide verdicts on the person's behalf.`;
 
 function text(t: string, structured?: Record<string, unknown>) {
@@ -108,7 +108,7 @@ export async function runMcp(): Promise<void> {
     {
       title: "Get review result",
       description:
-        "Get the verdicts for a file: outcome (approved, changes_requested, incomplete), counts, every declined or amended statement with its amendment and reason, and pending ids. With wait_seconds, blocks until the person finishes or the time runs out.",
+        "Get the verdicts for a file: outcome (approved, changes_requested, incomplete), counts, every declined or amended statement with its amendment and reason, the person's overall comment and per-statement notes (what to pivot on next), and pending ids. With wait_seconds, blocks until the person finishes or the time runs out.",
       inputSchema: {
         path: z.string().describe("Path to the Markdown file"),
         wait_seconds: z.number().int().min(0).max(3600).optional().describe("Wait up to this long for the person to finish. Default 0"),
@@ -202,6 +202,21 @@ export async function runMcp(): Promise<void> {
   );
 
   server.registerTool(
+    `${APP_NAME}_ui_comment`,
+    {
+      description: "UI only: the person's note on a statement, or on the whole document when id is omitted.",
+      inputSchema: { session_id: z.string(), id: z.string().optional(), text: z.string() },
+      _meta: appOnly,
+    },
+    async ({ session_id, id, text: t }) => {
+      const s = session(session_id);
+      if (id) s.comment(id, t);
+      else s.setDocComment(t);
+      return text("ok");
+    },
+  );
+
+  server.registerTool(
     `${APP_NAME}_ui_cursor`,
     { description: "UI only: remember which statement the person is on.", inputSchema: { session_id: z.string(), id: z.string() }, _meta: appOnly },
     async ({ session_id, id }) => {
@@ -212,9 +227,11 @@ export async function runMcp(): Promise<void> {
 
   server.registerTool(
     `${APP_NAME}_ui_finish`,
-    { description: "UI only: the person finished the review.", inputSchema: { session_id: z.string() }, _meta: appOnly },
-    async ({ session_id }) => {
-      const r = session(session_id).finish();
+    { description: "UI only: the person finished the review.", inputSchema: { session_id: z.string(), comment: z.string().optional() }, _meta: appOnly },
+    async ({ session_id, comment }) => {
+      const s = session(session_id);
+      if (comment !== undefined) s.setDocComment(comment);
+      const r = s.finish();
       return text(JSON.stringify(r), r as unknown as Record<string, unknown>);
     },
   );

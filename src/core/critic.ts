@@ -15,13 +15,30 @@ function comment(reason?: string): string {
  * Declined: {--text--}{>>reason<<}. Amended: {~~old~>new~~}{>>reason<<}.
  * Approved and pending statements stay as they are; the ledger records them.
  */
-export function renderCritic(seg: Segmented, decisions: Record<string, Decision | undefined>): string {
+export function renderCritic(
+  seg: Segmented,
+  decisions: Record<string, Decision | undefined>,
+  comments: Record<string, string | undefined> = {},
+  docComment?: string,
+): string {
   const byId = new Map(seg.statements.map((s) => [s.id, s]));
   const walk = (pieces: Piece[]): string =>
     pieces
-      .map((p) => (p.kind === "text" ? p.text : p.kind === "table" ? walk(p.parts) : renderOne(byId.get(p.id)!, decisions[p.id])))
+      .map((p) => (p.kind === "text" ? p.text : p.kind === "table" ? walk(p.parts) : withNote(byId.get(p.id)!, decisions[p.id], comments[p.id])))
       .join("");
-  return walk(seg.pieces);
+  const head = docComment?.trim() ? `${DOC_PREFIX}${safe(docComment.trim())}<<}\n\n` : "";
+  return head + walk(seg.pieces);
+}
+
+const DOC_PREFIX = "{>>mrgn review: ";
+const DOC_COMMENT = /^\{>>mrgn review: [\s\S]*?<<\}\n\n/;
+
+/** A note on prose highlights the sentence: {==text==}{>>note<<}. Notes on code and rows live in the ledger only. */
+function withNote(st: Statement, d: Decision | undefined, note?: string): string {
+  const out = renderOne(st, d);
+  if (!note?.trim() || st.block === "code" || st.block === "row") return out;
+  const c = `{>>${safe(note.trim())}<<}`;
+  return out === st.raw ? `{==${st.raw}==}${c}` : out + c;
 }
 
 function renderOne(st: Statement, d: Decision | undefined): string {
@@ -88,12 +105,12 @@ function unwrapCode(md: string, mode: "accept" | "reject"): string {
 
 /** Reject every mark: restores the text as it was before review. */
 export function rejectAll(md: string): string {
-  return unwrapCode(md, "reject").replace(COM, "").replace(SUB, "$1").replace(DEL, "$1").replace(INS, "").replace(HIL, "$1");
+  return unwrapCode(md.replace(DOC_COMMENT, ""), "reject").replace(COM, "").replace(SUB, "$1").replace(DEL, "$1").replace(INS, "").replace(HIL, "$1");
 }
 
 /** Accept every mark: the clean, final document. */
 export function acceptAll(md: string): string {
-  let out = unwrapCode(md, "accept").replace(COM, "").replace(SUB, "$2").replace(INS, "$1").replace(HIL, "$1");
+  let out = unwrapCode(md.replace(DOC_COMMENT, ""), "accept").replace(COM, "").replace(SUB, "$2").replace(INS, "$1").replace(HIL, "$1");
   // Remove deletions; keep one space between the words on either side.
   out = out.replace(DEL, "\u0000").replace(/[ \t]*\u0000(?:[ \t]*\u0000)*[ \t]*/g, (m: string, off: number, whole: string) => {
     const prev = whole[off - 1];
