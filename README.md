@@ -219,4 +219,4 @@ npm test
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Third-party licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

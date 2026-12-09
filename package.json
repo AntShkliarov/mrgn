@@ -27,7 +27,8 @@
   "files": [
     "dist",
     "skill",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "engines": {
     "node": ">=20"
