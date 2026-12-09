@@ -65,6 +65,8 @@ tr.st.cur .note { display: block; font-size: 13px; }
 #spikeList .q { color: var(--spike); }
 #spikeList .txt { color: var(--ink); }
 #spikeList .found { white-space: pre-wrap; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--spike); color: var(--ink); }
+#spikeList .spike.earlier .txt { color: var(--soft); text-decoration: line-through; text-decoration-color: var(--decline); }
+#spikeList .old { font-style: italic; }
 #spikeList .st-answered { color: var(--spike); font-weight: 600; }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
@@ -165,7 +167,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 <div class="overlay" id="spikes"><div class="box">
   <h2>Spikes</h2>
   <div id="spikeList"></div>
-  <p class="muted">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
+  <p class="muted" id="spikeHint">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
 <div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
   <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
 <script>/*APP*/</script>

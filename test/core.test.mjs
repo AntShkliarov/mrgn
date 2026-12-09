@@ -245,3 +245,46 @@ test("a passage amended from several statements: the first carries it, the rest 
   assert.equal(rejectAll(marked), src);
   assert.equal(acceptAll(marked), "# T\n\nAlpha and beta are both partly true. Delta stays.\n");
 });
+
+test("the spikes view knows about spikes in other documents", async () => {
+  const { spikesElsewhere } = await import("../dist/core/session.js");
+  const dir = tmp();
+  const a = join(dir, "a.md");
+  const b = join(dir, "b.md");
+  writeFileSync(a, "# A\n\nAlpha is true. Beta is unclear.\n");
+  writeFileSync(b, "# B\n\nGamma holds.\n");
+  const sa = ReviewSession.open(a);
+  sa.decide(sa.statements.map((x) => x.id), "spike", undefined, "Source?");
+  const sb = ReviewSession.open(b);
+  const st = sb.uiState();
+  assert.equal(st.spikes.length, 0);
+  const other = st.elsewhere.find((x) => x.file === a);
+  assert.deepEqual(other, { file: a, total: 2, answered: 0 });
+  assert.ok(!spikesElsewhere(a).some((x) => x.file === a), "a document does not list itself");
+});
+
+test("a spike whose statement changed stays as an earlier-revision spike", () => {
+  const dir = tmp();
+  const f = join(dir, "r.md");
+  writeFileSync(f, "# R\n\nAlpha is true. Beta is unclear.\n");
+  const s1 = ReviewSession.open(f);
+  const beta = s1.statements.find((x) => x.text.startsWith("Beta")).id;
+  const alpha = s1.statements.find((x) => x.text.startsWith("Alpha")).id;
+  s1.decide([beta], "spike", undefined, "Source?");
+  s1.decide([alpha], "approve");
+  s1.addFindings(beta, "Beta is clear per the 2025 report.");
+  s1.finish();
+  writeFileSync(f, "# R\n\nAlpha is true. Beta is clear per the 2025 report.\n");
+  const s2 = ReviewSession.open(f);
+  const sp = s2.uiState().spikes;
+  assert.equal(sp.length, 1);
+  assert.equal(sp[0].earlier, true);
+  assert.equal(sp[0].id, beta);
+  assert.match(sp[0].findings.text, /2025 report/);
+  assert.notEqual(s2.result().outcome, "research_needed", "earlier spikes don't hold up the outcome");
+  assert.throws(() => s2.decide([beta], "approve"), /earlier revision/);
+  s2.decide([beta], "pending");
+  assert.equal(s2.uiState().spikes.length, 0, "X drops it");
+  s2.saveLedger();
+  assert.equal(ReviewSession.open(f).uiState().spikes.length, 0, "a dropped spike stays dropped");
+});

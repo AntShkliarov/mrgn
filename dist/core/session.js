@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -55,6 +55,8 @@ export class ReviewSession {
     comments = {};
     findings = {};
     claims = {};
+    /** Spikes on statements that changed in a later revision of the document. */
+    earlier = [];
     docComment;
     narratives = {};
     createdAt;
@@ -97,6 +99,14 @@ export class ReviewSession {
                 if (e.claim)
                     s.claims[e.id] = e.claim;
             }
+            // A spike whose statement was rewritten would otherwise vanish with its question and findings.
+            const seen = new Set();
+            for (const e of [...(prior.earlier ?? []), ...(prior.statements ?? [])]) {
+                if (e.verdict !== "spike" || ids.has(e.id) || seen.has(e.id))
+                    continue;
+                seen.add(e.id);
+                s.earlier.push(e);
+            }
         }
         if (opts.narratives)
             Object.assign(s.narratives, opts.narratives);
@@ -120,6 +130,19 @@ export class ReviewSession {
     /** Record a verdict for one or more statements. Pending clears a verdict (undo). */
     decide(ids, verdict, amendment, reason) {
         const known = new Set(this.seg.statements.map((s) => s.id));
+        // An earlier-revision spike can only be dropped: its statement is no longer in the document.
+        const old = ids.filter((id) => !known.has(id) && this.earlier.some((e) => e.id === id));
+        if (old.length) {
+            if (verdict !== "pending")
+                throw new Error("That spike is from an earlier revision; its statement has changed. Drop it, or mark the new statement.");
+            this.earlier = this.earlier.filter((e) => !old.includes(e.id));
+            ids = ids.filter((id) => !old.includes(id));
+            if (!ids.length) {
+                this.saveLedger();
+                this.listeners.forEach((f) => f(this));
+                return;
+            }
+        }
         for (const id of ids) {
             if (!known.has(id))
                 throw new Error(`Unknown statement id: ${id}`);
@@ -141,12 +164,20 @@ export class ReviewSession {
     }
     /** Research for a spike, from an agent or a person. The spike stays open until the person decides. */
     addFindings(id, text, by = "agent") {
+        if (!text.trim())
+            throw new Error("Findings need some text.");
+        const old = this.earlier.find((e) => e.id === id);
+        if (old) {
+            old.findings = { text: text.trim(), by, at: new Date().toISOString() };
+            old.claim = undefined;
+            this.saveLedger();
+            this.listeners.forEach((f) => f(this));
+            return;
+        }
         if (!this.seg.statements.some((s) => s.id === id))
             throw new Error(`Unknown statement id: ${id}`);
         if (this.verdictOf(id) !== "spike")
             throw new Error(`Statement ${id} is not a spike`);
-        if (!text.trim())
-            throw new Error("Findings need some text.");
         this.findings[id] = { text: text.trim(), by, at: new Date().toISOString() };
         delete this.claims[id];
         this.saveLedger();
@@ -154,6 +185,13 @@ export class ReviewSession {
     }
     /** Mark a spike as being researched, so parallel agents do not duplicate work. */
     claim(id, by, force = false) {
+        const old = this.earlier.find((e) => e.id === id);
+        if (old) {
+            if (old.claim && old.claim.by !== by && !force)
+                throw new Error(`Spike already claimed by ${old.claim.by} at ${old.claim.at}. Pass force to take it over.`);
+            old.claim = { by, at: new Date().toISOString() };
+            return this.saveLedger();
+        }
         if (this.verdictOf(id) !== "spike")
             throw new Error(`Statement ${id} is not a spike`);
         const c = this.claims[id];
@@ -217,6 +255,7 @@ export class ReviewSession {
             outcome: outcomeOf(summary),
             summary,
             statements,
+            earlier: this.earlier.length ? this.earlier : undefined,
         };
     }
     /**
@@ -236,6 +275,15 @@ export class ReviewSession {
             const answered = this.findings[e.id]?.at;
             if (e.claim && (!c || e.claim.at > c.at) && !(answered && answered >= e.claim.at))
                 this.claims[e.id] = e.claim;
+        }
+        for (const e of disk?.earlier ?? []) {
+            const mine = this.earlier.find((x) => x.id === e.id);
+            if (!mine)
+                continue;
+            if (e.findings && (!mine.findings || e.findings.at > mine.findings.at))
+                mine.findings = e.findings;
+            if (e.claim && (!mine.claim || e.claim.at > mine.claim.at) && !(mine.findings && mine.findings.at >= e.claim.at))
+                mine.claim = e.claim;
         }
     }
     saveLedger() {
@@ -311,6 +359,7 @@ export class ReviewSession {
             }),
             summary: this.summary(),
             spikes: spikesOf(this.ledger(), this.path).map((sp) => ({ ...sp, brief: brief(sp) })),
+            elsewhere: spikesElsewhere(this.path),
         };
     }
     result() {
@@ -321,23 +370,62 @@ export function spikeKey(file, id) {
     return "k" + createHash("sha256").update(`${file}#${id}`).digest("hex").slice(0, 7);
 }
 export function spikesOf(l, file = l.path ?? l.file) {
-    return l.statements.flatMap((s, i) => s.verdict !== "spike"
-        ? []
-        : [
-            {
-                key: spikeKey(file, s.id),
-                status: s.findings && (!s.claim || s.findings.at >= s.claim.at) ? "answered" : s.claim ? "claimed" : "open",
-                file,
-                id: s.id,
-                line: s.line,
-                headingPath: s.headingPath,
-                text: s.text,
-                question: s.reason ?? "",
-                context: { before: l.statements[i - 1]?.text, after: l.statements[i + 1]?.text },
-                claim: s.claim,
-                findings: s.findings,
-            },
-        ]);
+    const one = (s, i, list, earlier) => ({
+        key: spikeKey(file, s.id),
+        status: s.findings && (!s.claim || s.findings.at >= s.claim.at) ? "answered" : s.claim ? "claimed" : "open",
+        file,
+        id: s.id,
+        line: s.line,
+        headingPath: s.headingPath,
+        text: s.text,
+        question: s.reason ?? "",
+        context: earlier ? {} : { before: list[i - 1]?.text, after: list[i + 1]?.text },
+        claim: s.claim,
+        findings: s.findings,
+        ...(earlier ? { earlier: true } : {}),
+    });
+    return [
+        ...l.statements.flatMap((s, i, list) => (s.verdict === "spike" ? [one(s, i, list, false)] : [])),
+        ...(l.earlier ?? []).map((s, i, list) => one(s, i, list, true)),
+    ];
+}
+/**
+ * Open spikes, each self-contained, for one file or for every document reviewed on this
+ * machine (found through the ledger cache). Filter by status to find work to dispatch.
+ */
+export function listSpikes(file, status) {
+    const files = [];
+    if (file)
+        files.push(resolve(file));
+    else {
+        const dir = join(homeDir(), "cache");
+        for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+            const p = readLedger(join(dir, f))?.path;
+            if (p && !files.includes(p) && existsSync(p))
+                files.push(p);
+        }
+    }
+    const out = [];
+    for (const f of files) {
+        const l = readLedger(ledgerPathFor(f));
+        if (l)
+            out.push(...spikesOf(l, f));
+    }
+    return status ? out.filter((s) => s.status === status) : out;
+}
+/** Spikes in documents other than this one, counted per file, so the spikes view can point to them. */
+export function spikesElsewhere(path) {
+    const by = new Map();
+    for (const sp of listSpikes()) {
+        if (sp.file === path)
+            continue;
+        const e = by.get(sp.file) ?? { file: sp.file, total: 0, answered: 0 };
+        e.total++;
+        if (sp.status === "answered")
+            e.answered++;
+        by.set(sp.file, e);
+    }
+    return [...by.values()];
 }
 /** A self-contained task for a research sub-agent. */
 export function brief(sp) {

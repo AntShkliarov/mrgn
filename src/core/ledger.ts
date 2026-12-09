@@ -63,6 +63,11 @@ export interface Ledger {
   outcome: Outcome;
   summary: Summary;
   statements: LedgerEntry[];
+  /**
+   * Spikes from an earlier revision whose statement has since changed. Kept so research is not
+   * lost when an agent rewrites the document; they do not count towards the outcome.
+   */
+  earlier?: LedgerEntry[];
 }
 
 export function summarize(entries: { verdict: Verdict }[]): Summary {
