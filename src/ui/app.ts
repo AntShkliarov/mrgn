@@ -49,7 +49,7 @@ interface Backend {
   comment(id: string | undefined, text: string): Promise<void>;
   cursor(id: string): Promise<void>;
   /** Hand a spike to an agent. Returns how it was handed over. */
-  dispatch(sp: Spike): Promise<"sent" | "copied">;
+  dispatch(sp: Spike): Promise<"sent" | "copied" | "failed">;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -86,13 +86,13 @@ function httpBackend(api: string): Backend {
     decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
     finish: async (_st, comment) => void (await post("/finish", { comment })),
     comment: async (id, text) => void (await post("/comment", { id, text })),
-    dispatch: async (sp) => (await copy(sp.brief), "copied"),
+    dispatch: async (sp) => ((await copy(sp.brief)) ? "copied" : "failed"),
     cursor: async (id) => void (await post("/cursor", { id })),
   };
 }
 
 function mcpBackend(): Promise<Backend> {
-  const app = new App({ name: "mrgn", version: "0.2.1" }, {});
+  const app = new App({ name: "mrgn", version: "0.3.0" }, {});
   let sessionId = "";
   let toolPrefix = "mrgn";
   return new Promise((resolveBackend) => {
@@ -118,8 +118,7 @@ function mcpBackend(): Promise<Backend> {
         } catch {
           /* fall back to the clipboard */
         }
-        await copy(sp.brief);
-        return "copied";
+        return (await copy(sp.brief)) ? "copied" : "failed";
       },
       finish: async (st, comment) => {
         await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId, comment } });
@@ -155,16 +154,20 @@ function mcpBackend(): Promise<Backend> {
   });
 }
 
-async function copy(text: string): Promise<void> {
+/** Copy to the clipboard; false when the browser refused both ways. */
+async function copy(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
+    return true;
   } catch {
     const ta = document.createElement("textarea");
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand("copy");
+    const ok = document.execCommand("copy");
     ta.remove();
+    scrollEl.focus();
+    return ok;
   }
 }
 
@@ -353,11 +356,11 @@ function bar(): void {
   barEl.innerHTML = parts.filter(Boolean).join("");
 }
 
-function toast(msg: string): void {
+function toast(msg: string, ms = 2200): void {
   toastEl.textContent = msg;
   toastEl.classList.add("on");
   clearTimeout((toast as any).t);
-  (toast as any).t = setTimeout(() => toastEl.classList.remove("on"), 2200);
+  (toast as any).t = setTimeout(() => toastEl.classList.remove("on"), ms);
 }
 
 // ---------- actions ----------
@@ -786,6 +789,8 @@ let spikeSel = 0;
 function openSpikes(): void {
   if (!state.spikes.length) return toast("No spikes. Press S on a statement that needs research.");
   spikeSel = Math.max(0, state.spikes.findIndex((x) => x.id === order[cur]));
+  // Only an MCP Apps host can take the brief straight into the agent's chat; a browser tab copies it.
+  $("spikeP").textContent = backend.mode === "mcp" ? "P send to the agent" : "P copy research brief";
   paintSpikes();
   spikesEl.classList.add("on");
 }
@@ -834,7 +839,14 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
   else if (ev.key === "Enter") return jumpTo(sp.id);
   else if (k === "p") {
     const how = await backend.dispatch(sp);
-    toast(how === "sent" ? "Sent to the agent to research" : "Research brief copied. Paste it to any agent");
+    toast(
+      how === "sent"
+        ? "Sent to the agent in this chat. Findings will appear here"
+        : how === "copied"
+          ? "Research brief copied. Paste it into Claude Code, Cursor or any agent; the findings will show up here"
+          : `Could not copy. Run: mrgn spike brief ${sp.key}`,
+      how === "sent" ? undefined : 6000,
+    );
   } else if (k === "a" || k === "d" || k === "x") {
     // Decide right here, with the findings in view. X drops the spike back to pending.
     const verdict: Verdict = k === "a" ? "approved" : k === "d" ? "declined" : "pending";
