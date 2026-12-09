@@ -1,5 +1,5 @@
 {
-  "name": "mrgn",
+  "name": "@mrgn/cli",
   "version": "0.1.0",
   "description": "Review long Markdown statement by statement: approve, decline or amend every sentence. CLI, MCP server with inline UI, and an agent skill.",
   "scripts": {
@@ -50,5 +50,8 @@
   "author": "Anton Shkliarov",
   "bugs": {
     "url": "https://github.com/AntShkliarov/mrgn/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

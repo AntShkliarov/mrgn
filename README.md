@@ -35,13 +35,11 @@ Agents now write the plans, specs and memos, and you have to stand behind every 
 You need [Node.js 20](https://nodejs.org) or newer.
 
 ```sh
-git clone https://github.com/AntShkliarov/mrgn.git ~/dev/mrgn
-cd ~/dev/mrgn && npm install --omit=dev && npm link
-
-mrgn examples/launch-plan.md
+npm i -g @mrgn/cli
+mrgn your-document.md
 ```
 
-A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. To update later: `git pull` in the same folder.
+A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. To update later: `npm i -g @mrgn/cli@latest`.
 
 ## Reviewing
 
@@ -128,7 +126,7 @@ Three ways in, one result format out.
 Claude Code:
 
 ```sh
-claude mcp add mrgn -- mrgn mcp
+claude mcp add mrgn -- npx -y @mrgn/cli mcp
 ```
 
 Claude Desktop, Cursor, VS Code and other MCP hosts:
@@ -136,12 +134,10 @@ Claude Desktop, Cursor, VS Code and other MCP hosts:
 ```json
 {
   "mcpServers": {
-    "mrgn": { "command": "node", "args": ["/Users/you/dev/mrgn/dist/cli.js", "mcp"] }
+    "mrgn": { "command": "npx", "args": ["-y", "@mrgn/cli", "mcp"] }
   }
 }
 ```
-
-Use the full `node .../dist/cli.js` path in desktop apps, which often do not see your shell's PATH.
 
 | Tool | What it does |
 |---|---|
@@ -171,7 +167,7 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 [`skill/mrgn/SKILL.md`](skill/mrgn/SKILL.md) teaches an agent when to ask for a review, how to tag narratives, and how to apply your verdicts. For Claude Code:
 
 ```sh
-mkdir -p ~/.claude/skills && cp -r ~/dev/mrgn/skill/mrgn ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -r "$(npm root -g)/@mrgn/cli/skill/mrgn" ~/.claude/skills/
 ```
 
 Then ask: *"Write the launch plan, then send it to mrgn for my review."*
@@ -208,18 +204,18 @@ Long documents argue a few things over and over. An agent can tag each statement
 ## Develop
 
 ```sh
+git clone https://github.com/AntShkliarov/mrgn.git && cd mrgn
 npm install
 npm run build   # TypeScript to dist/, review UI bundled into dist/ui.html
 npm test
 ```
 
-`dist/` is committed so a plain clone runs without a build step.
+`dist/` is committed so a plain clone runs without a build step; `npm link` puts your working copy on the PATH as `mrgn`.
 
 ## Roadmap
 
 - An optional pass that splits compound sentences into single claims.
 - A Claude Code hook that opens mrgn automatically when a plan is written.
-- Publishing to npm.
 
 ## License
 
