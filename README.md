@@ -47,21 +47,27 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 
 | Key | Does |
 |---|---|
+| **Move and select** | |
+| <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
+| <kbd>N</kbd> | Next pending statement |
+| <kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>Shift</kbd>+<kbd>J</kbd> <kbd>K</kbd>, <kbd>Shift</kbd>+click) | Select several statements. <kbd>A</kbd>, <kbd>D</kbd>, <kbd>S</kbd> and <kbd>X</kbd> then act on all of them, and <kbd>E</kbd> rewrites them as one passage. <kbd>Esc</kbd> clears the selection |
+| **Verdicts** | |
 | <kbd>A</kbd> | Approve and move to the next statement |
 | <kbd>D</kbd> | Decline. Type a reason and press Enter, or Esc to skip the reason |
-| <kbd>E</kbd> | Amend: rewrite the statement in place. <kbd>Enter</kbd> saves. In a code block <kbd>Enter</kbd> adds a line, and <kbd>Shift</kbd>+<kbd>Enter</kbd> or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves. <kbd>Esc</kbd> cancels |
+| <kbd>E</kbd> | Amend: rewrite the statement in place (keys under [Editing](#editing)) |
+| <kbd>X</kbd> | Back to pending |
+| <kbd>U</kbd> | Undo |
+| **Reasons and comments** | |
 | <kbd>R</kbd> | Add or change the reason |
 | <kbd>C</kbd> | Comment on the statement: a note to pivot on after the review, whatever the verdict |
 | <kbd>Shift</kbd>+<kbd>C</kbd> | Overall comment on the document |
+| **Spikes** | |
 | <kbd>S</kbd> | Spike: you can't decide without research. Type what needs finding out |
-| <kbd>Shift</kbd>+<kbd>S</kbd> | Spikes view: send spikes to agents, read findings, decide |
-| <kbd>X</kbd> | Back to pending |
-| <kbd>U</kbd> | Undo |
-| <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
-| <kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>Shift</kbd>+<kbd>J</kbd> <kbd>K</kbd>, <kbd>Shift</kbd>+click) | Select several statements. <kbd>A</kbd>, <kbd>D</kbd>, <kbd>S</kbd> and <kbd>X</kbd> then act on all of them, and <kbd>E</kbd> rewrites them as one passage. <kbd>Esc</kbd> clears the selection |
-| <kbd>N</kbd> | Next pending statement |
-| <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see below) |
+| <kbd>Shift</kbd>+<kbd>S</kbd> | Spikes view: hand research briefs to agents, read findings, decide |
+| **Narratives** | |
+| <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see [Narratives](#narratives)) |
 | <kbd>G</kbd> | Narratives overview |
+| **View and finish** | |
 | <kbd>F</kbd> | Focus dimming on or off |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | Finish the review |
 | <kbd>?</kbd> | All keys |

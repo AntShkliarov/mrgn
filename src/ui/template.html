@@ -97,9 +97,14 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 }
 .overlay.on { display: flex; }
 .overlay .box { max-width: 60ch; width: 100%; font-size: 15px; line-height: 1.9; }
+.overlay .box { max-height: 100%; overflow-y: auto; }
+#help .box { max-width: 96ch; line-height: 1.6; columns: 2 44ch; column-gap: 4ch; }
+#help h2 { column-span: all; }
 .overlay h2 { font-size: 15px; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
 .overlay kbd { color: var(--accent); font-family: inherit; }
-#help .box > div { display: grid; grid-template-columns: 6.5em 1fr; }
+#help .box > div, #help section > div { display: grid; grid-template-columns: 6.5em 1fr; }
+#help section { break-inside: avoid; }
+#help h3 { font-size: 12px; font-weight: 600; color: var(--soft); margin: 12px 0 2px; }
 .overlay .muted { color: var(--soft); }
 .overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
 .overlay .row.sel { background: var(--sel); }
@@ -115,24 +120,42 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 <div id="toast"></div>
 <div class="overlay" id="help"><div class="box">
   <h2>Keys</h2>
+  <section>
+  <h3>Move and select</h3>
+  <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
+  <div><kbd>N</kbd>next pending</div>
+  <div><kbd>⇧↑ ⇧↓</kbd><span>select several <span class="muted">(or ⇧J ⇧K, ⇧click); then A D E S X act on all</span></span></div>
+  </section>
+  <section>
+  <h3>Verdicts</h3>
   <div><kbd>A</kbd>approve</div>
   <div><kbd>D</kbd><span>decline <span class="muted">then a reason, or Esc to skip it</span></span></div>
   <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves; in code ⇧Enter or ⌘/Ctrl+Enter; Esc cancels</span></span></div>
+  <div><kbd>X</kbd>back to pending</div>
+  <div><kbd>U</kbd>undo</div>
+  </section>
+  <section>
+  <h3>Reasons and comments</h3>
   <div><kbd>R</kbd>add or edit the reason</div>
   <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
   <div><kbd>⇧C</kbd>overall comment on the document</div>
+  </section>
+  <section>
+  <h3>Spikes</h3>
   <div><kbd>S</kbd><span>spike <span class="muted">needs research before you can decide</span></span></div>
   <div><kbd>⇧S</kbd><span>spikes <span class="muted">hand research to an agent, read findings, decide</span></span></div>
-  <div><kbd>X</kbd>back to pending</div>
-  <div><kbd>U</kbd>undo</div>
-  <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
-  <div><kbd>⇧↑ ⇧↓</kbd><span>select several <span class="muted">(or ⇧J ⇧K, ⇧click); then A D E S X act on all</span></span></div>
-  <div><kbd>N</kbd>next pending</div>
+  </section>
+  <section>
+  <h3>Narratives</h3>
   <div><kbd>⇧A ⇧D</kbd>approve or decline the whole narrative</div>
   <div><kbd>G</kbd>narratives</div>
+  </section>
+  <section>
+  <h3>View and finish</h3>
   <div><kbd>F</kbd>focus on or off</div>
   <div><kbd>⇧Enter</kbd>finish the review</div>
   <div><kbd>?</kbd>this help</div>
+  </section>
 </div></div>
 <div class="overlay" id="overall"><div class="box">
   <h2>Overall comment</h2>
