@@ -78,6 +78,7 @@ body.focus .st:not(.cur) { --k: 34%; }
 body.focus .st.approved:not(.cur) { --k: 42%; }
 body.focus .st.narr:not(.cur) { --k: 60%; }
 body.focus .st.sel { --k: 100%; }
+.edithint { font-size: 12px; color: var(--soft); margin: -2px 0 6px 8px; white-space: normal; }
 textarea.edit, input.reason {
   font: inherit; color: var(--ink); background: var(--sel); border: 0; outline: none;
   width: 100%; display: block; padding: 4px 8px; margin: 6px 0; border-radius: 3px; resize: none;
@@ -116,7 +117,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <h2>Keys</h2>
   <div><kbd>A</kbd>approve</div>
   <div><kbd>D</kbd><span>decline <span class="muted">then a reason, or Esc to skip it</span></span></div>
-  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves, in code ⌘/Ctrl+Enter</span></span></div>
+  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves; in code ⇧Enter or ⌘/Ctrl+Enter; Esc cancels</span></span></div>
   <div><kbd>R</kbd>add or edit the reason</div>
   <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
   <div><kbd>⇧C</kbd>overall comment on the document</div>

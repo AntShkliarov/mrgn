@@ -49,7 +49,7 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 |---|---|
 | <kbd>A</kbd> | Approve and move to the next statement |
 | <kbd>D</kbd> | Decline. Type a reason and press Enter, or Esc to skip the reason |
-| <kbd>E</kbd> | Amend: rewrite the statement in place. Enter saves; in a code block, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
+| <kbd>E</kbd> | Amend: rewrite the statement in place. <kbd>Enter</kbd> saves. In a code block <kbd>Enter</kbd> adds a line, and <kbd>Shift</kbd>+<kbd>Enter</kbd> or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves. <kbd>Esc</kbd> cancels |
 | <kbd>R</kbd> | Add or change the reason |
 | <kbd>C</kbd> | Comment on the statement: a note to pivot on after the review, whatever the verdict |
 | <kbd>Shift</kbd>+<kbd>C</kbd> | Overall comment on the document |
@@ -67,6 +67,17 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>?</kbd> | All keys |
 
 You can also click any statement to jump to it.
+
+### Editing
+
+<kbd>E</kbd> turns the statement into a text box, and a line under it shows which keys save.
+
+| Editing | Save | New line | Cancel |
+|---|---|---|---|
+| A sentence, or several selected statements as one passage | <kbd>Enter</kbd> | <kbd>Shift</kbd>+<kbd>Enter</kbd> | <kbd>Esc</kbd> |
+| A code block | <kbd>Shift</kbd>+<kbd>Enter</kbd> or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> | <kbd>Enter</kbd> | <kbd>Esc</kbd> |
+
+After saving, mrgn asks for an optional reason. <kbd>Enter</kbd> keeps it and <kbd>Esc</kbd> skips it.
 
 ### Several statements at once
 
