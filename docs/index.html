@@ -50,6 +50,7 @@ body.focus .s.cur kbd { color: var(--accent); }
 .keys dt { white-space: nowrap; }
 .keys dt { color: var(--accent); }
 .keys dd { margin: 0; }
+.keys dt.g { grid-column: 1 / -1; color: var(--soft); font-size: .8em; margin-top: .9em; }
 footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; gap: 1.6em; flex-wrap: wrap; }
 .hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12.5px; color: var(--soft); background: var(--bg); padding: 4px 12px; border-radius: 99px; box-shadow: 0 0 0 1px var(--faint); }
 @media (max-width: 640px) { body { font-size: 15.5px; } main { padding-top: 9vh; } .hint { display: none; } }
@@ -82,12 +83,21 @@ footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; ga
 
   <h2>Keys</h2>
   <dl class="keys">
+    <dt class="g">Move and select</dt>
+    <dt>J K</dt><dd>Next, previous</dd>
+    <dt>Shift ↑↓</dt><dd>Select several statements, act on all of them</dd>
+    <dt class="g">Verdicts</dt>
     <dt>A</dt><dd>Approve</dd>
     <dt>D</dt><dd>Decline, with a reason</dd>
-    <dt>E</dt><dd>Amend in place</dd>
+    <dt>E</dt><dd>Amend in place. Enter saves; in a code block, Shift+Enter or ⌘/Ctrl+Enter</dd>
+    <dt>U</dt><dd>Undo</dd>
+    <dt class="g">Comments and spikes</dt>
     <dt>C</dt><dd>Comment: a note on where to take it next</dd>
     <dt>S</dt><dd>Spike: a question an agent should research first</dd>
-    <dt>Shift ↑↓</dt><dd>Select several statements, act on all of them</dd>
+    <dt>Shift S</dt><dd>Spikes view: hand research to an agent, read findings</dd>
+    <dt class="g">Finish</dt>
+    <dt>Shift Enter</dt><dd>Finish the review</dd>
+    <dt>?</dt><dd>All keys</dd>
   </dl>
 
   <h2>Spikes</h2>

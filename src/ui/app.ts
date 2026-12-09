@@ -496,7 +496,9 @@ function amendInPlace(s: St): Promise<string | null> {
     ta.className = "edit";
     ta.value = s.amendment ?? s.raw;
     e.style.display = "none";
-    const remove = placeAfter(e, ta);
+    const code = s.block === "code";
+    const hint = code ? `⇧Enter or ${MAC ? "⌘" : "Ctrl+"}Enter save · Enter new line · Esc cancel` : "Enter save · ⇧Enter new line · Esc cancel";
+    const remove = placeAfter(e, editorBox(ta, hint));
     const fit = () => {
       ta.style.height = "auto";
       ta.style.height = ta.scrollHeight + "px";
@@ -514,8 +516,8 @@ function amendInPlace(s: St): Promise<string | null> {
     };
     ta.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      // Prose: Enter saves. Code: Enter is a new line, Cmd/Ctrl+Enter saves.
-      const save = s.block === "code" ? ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) : ev.key === "Enter" && !ev.shiftKey;
+      // Prose: Enter saves, Shift+Enter is a new line. Code: Enter is a new line; Shift+Enter or Cmd/Ctrl+Enter saves.
+      const save = ev.key === "Enter" && (code ? ev.shiftKey || ev.metaKey || ev.ctrlKey : !ev.shiftKey);
       if (save) {
         ev.preventDefault();
         const v = ta.value.trim();
@@ -523,6 +525,19 @@ function amendInPlace(s: St): Promise<string | null> {
       } else if (ev.key === "Escape") done(null);
     });
   });
+}
+
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** A textarea with a line under it that says which keys save and cancel. */
+function editorBox(ta: HTMLTextAreaElement, hint: string): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "editbox";
+  const h = document.createElement("div");
+  h.className = "edithint";
+  h.textContent = hint;
+  box.append(ta, h);
+  return box;
 }
 
 /** Edit several selected statements as one passage; the editor replaces them on the page. */
@@ -535,7 +550,7 @@ function amendPassage(list: St[]): Promise<string | null> {
     ta.className = "edit";
     ta.value = original;
     els.forEach((e) => (e.style.display = "none"));
-    const remove = placeAfter(els[els.length - 1], ta);
+    const remove = placeAfter(els[els.length - 1], editorBox(ta, "Enter save · ⇧Enter new line · Esc cancel"));
     const fit = () => {
       ta.style.height = "auto";
       ta.style.height = ta.scrollHeight + "px";
