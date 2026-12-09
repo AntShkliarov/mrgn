@@ -70,11 +70,14 @@ tr.st.cur .note { display: block; font-size: 13px; }
 .st.cur .why { display: inline; }
 tr.st.cur .why { display: block; font-size: 13px; }
 .st.cur { --k: 100%; }
+.st.sel { --k: 100%; background: var(--sel); border-radius: 3px; box-shadow: 0 0 0 3px var(--sel); }
+.st.sel.pending { color: var(--ink); }
 .st.cur.pending, .st.cur.spike { color: var(--ink); }
 body.focus .ctx { --k: 45%; }
 body.focus .st:not(.cur) { --k: 34%; }
 body.focus .st.approved:not(.cur) { --k: 42%; }
 body.focus .st.narr:not(.cur) { --k: 60%; }
+body.focus .st.sel { --k: 100%; }
 textarea.edit, input.reason {
   font: inherit; color: var(--ink); background: var(--sel); border: 0; outline: none;
   width: 100%; display: block; padding: 4px 8px; margin: 6px 0; border-radius: 3px; resize: none;
@@ -122,6 +125,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
   <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
+  <div><kbd>⇧↑ ⇧↓</kbd><span>select several <span class="muted">(or ⇧J ⇧K, ⇧click); then A D E S X act on all</span></span></div>
   <div><kbd>N</kbd>next pending</div>
   <div><kbd>⇧A ⇧D</kbd>approve or decline the whole narrative</div>
   <div><kbd>G</kbd>narratives</div>

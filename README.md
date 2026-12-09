@@ -57,6 +57,7 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>X</kbd> | Back to pending |
 | <kbd>U</kbd> | Undo |
 | <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
+| <kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>Shift</kbd>+<kbd>J</kbd> <kbd>K</kbd>, <kbd>Shift</kbd>+click) | Select several statements. <kbd>A</kbd>, <kbd>D</kbd>, <kbd>S</kbd> and <kbd>X</kbd> then act on all of them, and <kbd>E</kbd> rewrites them as one passage. <kbd>Esc</kbd> clears the selection |
 | <kbd>N</kbd> | Next pending statement |
 | <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see below) |
 | <kbd>G</kbd> | Narratives overview |
@@ -65,6 +66,12 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>?</kbd> | All keys |
 
 You can also click any statement to jump to it.
+
+### Several statements at once
+
+Hold <kbd>Shift</kbd> and move to select a run of statements. One key then approves, declines or spikes all of them, with one reason or question. <kbd>E</kbd> opens the selection as one passage: the first statement takes the new text and the others are declined with the reason "merged into the amended passage", so accepting the marks gives exactly the passage you wrote. <kbd>U</kbd> undoes the whole step.
+
+<p align="center"><img src="docs/media/multi-select.gif" alt="Selecting three statements with Shift+Down and approving them, rewriting three sentences as one passage, and marking three list items as spikes" width="880"></p>
 
 ### What counts as a statement
 

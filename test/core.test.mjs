@@ -229,3 +229,19 @@ test("spikes: an unresolved verdict with a question, exit code 4, listed, claime
   assert.equal(again.finish().outcome, "changes_requested");
   assert.equal(listSpikes(f).length, 0, "a decided spike leaves the list");
 });
+
+test("a passage amended from several statements: the first carries it, the rest fold in", () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  const src = "# T\n\nAlpha is true. Beta is false. Gamma is vague. Delta stays.\n";
+  writeFileSync(f, src);
+  const s = ReviewSession.open(f);
+  const [a, b, c, d] = s.statements.map((x) => x.id);
+  s.decide([a], "amended", "Alpha and beta are both partly true.");
+  s.decide([b, c], "declined", undefined, "merged into the amended passage");
+  s.decide([d], "approved");
+  s.finish();
+  const marked = readFileSync(f, "utf8");
+  assert.equal(rejectAll(marked), src);
+  assert.equal(acceptAll(marked), "# T\n\nAlpha and beta are both partly true. Delta stays.\n");
+});
