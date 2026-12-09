@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { segment } from "../dist/core/segment.js";
+import { renderCritic, rejectAll, acceptAll } from "../dist/core/critic.js";
+import { ReviewSession, readResult, finalizeFile } from "../dist/core/session.js";
+
+const example = new URL("../examples/strategy.md", import.meta.url).pathname;
+const tmp = () => mkdtempSync(join(tmpdir(), "mrgn-"));
+
+test("segments prose and skips code, tables and front matter", () => {
+  const seg = segment(readFileSync(example, "utf8"));
+  const texts = seg.statements.map((s) => s.text);
+  assert.ok(texts.includes("The European market for review tooling is saturated."));
+  assert.ok(!texts.some((t) => t.includes("console.log") || t.includes("Tables are skipped") || t.includes("title:")));
+  assert.ok(texts.some((t) => t.startsWith("Segmentation may split") && t.endsWith("U.S. policy.")), "abbreviations stay in one sentence");
+  assert.ok(texts.includes("See [the spec](https://example.com/spec. v2) for details."), "never splits inside a link");
+  const ids = new Set(seg.statements.map((s) => s.id));
+  assert.equal(ids.size, seg.statements.length, "ids are unique");
+  assert.deepEqual(segment(readFileSync(example, "utf8")).statements.map((s) => s.id), [...ids], "ids are deterministic");
+});
+
+test("pieces rebuild the source exactly", () => {
+  const src = readFileSync(example, "utf8");
+  const seg = segment(src);
+  assert.equal(renderCritic(seg, {}), src);
+});
+
+test("CriticMarkup round-trips: reject restores the original, accept applies verdicts", () => {
+  const src = readFileSync(example, "utf8");
+  const seg = segment(src);
+  const [a, b, c] = seg.statements;
+  const marked = renderCritic(seg, {
+    [a.id]: { verdict: "declined", reason: "Not proven" },
+    [b.id]: { verdict: "amended", amendment: "Incumbents hold most seats." },
+    [c.id]: { verdict: "approved" },
+  });
+  assert.match(marked, /\{--The European market for review tooling is saturated\.--\}\{>>Not proven<<\}/);
+  assert.match(marked, /\{~~Incumbents such as Acme hold 60% of seats, e\.g\. in legal and finance\.~>Incumbents hold most seats\.~~\}/);
+  assert.equal(rejectAll(marked), src);
+  const clean = acceptAll(marked);
+  assert.match(clean, /\nIncumbents hold most seats\. We believe a calm/);
+  assert.ok(!clean.includes("{"), "no marks left");
+});
+
+test("session: decide, finish, ledger, reopen and re-anchor", () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  copyFileSync(example, f);
+  const s = ReviewSession.open(f, { narratives: {} });
+  const ids = s.statements.map((x) => x.id);
+  const sat = s.statements.filter((x) => x.text.includes("saturated")).map((x) => x.id);
+  s.setNarratives(Object.fromEntries(sat.map((i) => [i, "market is saturated"])));
+  s.decide(ids, "approved");
+  s.decide(sat, "declined", undefined, "No data");
+  const r = s.finish();
+  assert.equal(r.outcome, "changes_requested");
+  assert.equal(r.exitCode, 1);
+  assert.equal(r.changes.length, 2);
+  assert.ok(r.changes.every((c) => c.narrative === "market is saturated" && c.reason === "No data"));
+  const ledger = JSON.parse(readFileSync(join(dir, "doc.mrgn.json"), "utf8"));
+  assert.equal(ledger.status, "finished");
+  assert.equal(ledger.summary.declined, 2);
+  assert.match(readFileSync(f, "utf8"), /\{--The market is saturated, so growth will be slow\.--\}/);
+
+  // Reopen the marked file: same statements, verdicts restored from the ledger.
+  const again = ReviewSession.open(f);
+  assert.deepEqual(again.statements.map((x) => x.id), ids);
+  assert.equal(again.summary().declined, 2);
+  assert.equal(again.summary().pending, 0);
+  assert.equal(readResult(f).outcome, "changes_requested");
+
+  // Edit the source: unchanged sentences keep their verdicts, new ones are pending.
+  const edited = rejectAll(readFileSync(f, "utf8")).replace("Then iterate.", "Then iterate weekly.");
+  writeFileSync(f, edited);
+  const third = ReviewSession.open(f);
+  assert.equal(third.summary().pending, 1);
+
+  finalizeFile(f, join(dir, "clean.md"));
+  assert.ok(existsSync(join(dir, "clean.md")));
+});
+
+test("outcomes and exit codes", () => {
+  const dir = tmp();
+  const f = join(dir, "a.md");
+  writeFileSync(f, "One claim. Two claims.\n");
+  const s = ReviewSession.open(f);
+  assert.equal(s.result().exitCode, 2);
+  s.decide(s.statements.map((x) => x.id), "approved");
+  assert.equal(s.result().exitCode, 0);
+  s.decide([s.statements[1].id], "amended", "Three claims.");
+  assert.equal(s.result().exitCode, 1);
+  assert.throws(() => s.decide([s.statements[0].id], "amended", ""), /amendment/);
+});

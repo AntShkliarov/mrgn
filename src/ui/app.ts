@@ -1,0 +1,505 @@
+import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
+
+type Verdict = "pending" | "approved" | "declined" | "amended";
+interface St {
+  id: string;
+  raw: string;
+  line: number;
+  headingPath: string[];
+  narrative?: string;
+  verdict: Verdict;
+  amendment?: string;
+  reason?: string;
+}
+type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string };
+interface State {
+  sessionId: string;
+  file: string;
+  path: string;
+  finished: boolean;
+  pieces: Piece[];
+  statements: St[];
+}
+interface Backend {
+  mode: "http" | "mcp";
+  load(): Promise<State>;
+  decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string): Promise<void>;
+  finish(st: State): Promise<void>;
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const docEl = $("doc");
+const scrollEl = $("scroll");
+const barEl = $("bar");
+const toastEl = $("toast");
+const helpEl = $("help");
+const narrEl = $("narr");
+
+let state: State;
+let byId = new Map<string, St>();
+let order: string[] = [];
+let cur = 0;
+let backend: Backend;
+let editing = false;
+let finishArmed = false;
+let queue: { position: number; total: number } | undefined;
+const undo: { ids: string[]; prev: Pick<St, "verdict" | "amendment" | "reason">[]; cur: number }[] = [];
+
+// ---------- backends ----------
+
+function httpBackend(api: string): Backend {
+  const post = async (path: string, body: unknown) => {
+    const r = await fetch(api + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error((await r.json()).error ?? r.statusText);
+    return r.json();
+  };
+  return {
+    mode: "http",
+    load: async () => (await fetch(api + "/state")).json(),
+    decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
+    finish: async () => void (await post("/finish", {})),
+  };
+}
+
+function mcpBackend(): Promise<Backend> {
+  const app = new App({ name: "mrgn", version: "0.1.0" }, {});
+  let sessionId = "";
+  let toolPrefix = "mrgn";
+  return new Promise((resolveBackend) => {
+    const make = (): Backend => ({
+      mode: "mcp",
+      load: async () => {
+        const r = await app.callServerTool({ name: `${toolPrefix}_ui_state`, arguments: { session_id: sessionId } });
+        return r.structuredContent as unknown as State;
+      },
+      decide: async (ids, verdict, amendment, reason) => {
+        const r = await app.callServerTool({ name: `${toolPrefix}_ui_decide`, arguments: { session_id: sessionId, ids, verdict, amendment, reason } });
+        if (r.isError) throw new Error(String((r.content?.[0] as any)?.text ?? "Could not save"));
+      },
+      finish: async (st) => {
+        await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId } });
+        const s = summary();
+        try {
+          await app.sendMessage({
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `I finished reviewing ${st.path}: ${s.approved} approved, ${s.declined} declined, ${s.amended} amended, ${s.pending} pending. Get the verdicts with ${toolPrefix}_result and apply them.`,
+              },
+            ],
+          });
+        } catch {
+          /* host may not allow messages; the agent can still poll */
+        }
+      },
+    });
+    app.ontoolresult = (p) => {
+      const sc = p.structuredContent as { sessionId?: string } | undefined;
+      if (sc?.sessionId) {
+        sessionId = sc.sessionId;
+        resolveBackend(make());
+      }
+    };
+    app.onhostcontextchanged = (ctx) => applyTheme(ctx?.theme);
+    app.connect().then(() => {
+      applyTheme(app.getHostContext()?.theme);
+      const name = app.getHostContext()?.toolInfo?.tool?.name;
+      if (name && name.endsWith("_open")) toolPrefix = name.slice(0, -"_open".length);
+    });
+  });
+}
+
+function applyTheme(t?: string): void {
+  if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+}
+
+// ---------- rendering ----------
+
+function esc(s: string): string {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+}
+
+/** Show inline Markdown as plain text with its syntax dimmed, the way iA Writer does. */
+function inline(raw: string): string {
+  return esc(raw)
+    .replace(/(`+)([^`]+?)\1/g, '<span class="mk">$1</span>$2<span class="mk">$1</span>')
+    .replace(/(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\1/g, '<span class="mk">$1</span><b>$2</b><span class="mk">$1</span>')
+    .replace(/(^|[^*_])([*_])(?=\S)([^*_\n]+?)(?<=\S)\2/g, '$1<span class="mk">$2</span><i>$3</i><span class="mk">$2</span>')
+    .replace(/(!?\[)([^\]]*)(\]\()([^)]*)(\))/g, '<span class="mk">$1</span>$2<span class="mk">$3$4$5</span>');
+}
+
+function contextText(t: string): string {
+  return esc(t).replace(/^(#{1,6} .*)$/gm, '<span class="h">$1</span>');
+}
+
+function stmtHtml(s: St): string {
+  const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
+  if (s.verdict === "amended") return `<span class="old">${inline(s.raw)}</span> <span class="new">${inline(s.amendment ?? "")}</span>${why}`;
+  return inline(s.raw) + why;
+}
+
+function render(): void {
+  const html: string[] = [];
+  for (const p of state.pieces) {
+    if (p.kind === "text") html.push(`<span class="ctx">${contextText(p.text)}</span>`);
+    else {
+      const s = byId.get(p.id)!;
+      html.push(`<span class="st ${s.verdict}" data-id="${s.id}">${stmtHtml(s)}</span>`);
+    }
+  }
+  docEl.innerHTML = html.join("");
+  $("empty").style.display = order.length ? "none" : "block";
+  if (!order.length) $("empty").textContent = "No statements to review in this document.";
+  focusCur(false);
+}
+
+function el(id: string): HTMLElement | null {
+  return docEl.querySelector(`.st[data-id="${CSS.escape(id)}"]`);
+}
+
+function rerender(id: string): void {
+  const s = byId.get(id)!;
+  const e = el(id);
+  if (!e) return;
+  e.className = `st ${s.verdict}${id === order[cur] ? " cur" : ""}`;
+  e.innerHTML = stmtHtml(s);
+}
+
+function focusCur(smooth = true): void {
+  docEl.querySelectorAll(".st.cur").forEach((e) => e.classList.remove("cur"));
+  docEl.querySelectorAll(".st.narr").forEach((e) => e.classList.remove("narr"));
+  const id = order[cur];
+  const e = id && el(id);
+  if (!e) return bar();
+  e.classList.add("cur");
+  const n = byId.get(id)!.narrative;
+  if (n) for (const s of state.statements) if (s.narrative === n && s.id !== id) el(s.id)?.classList.add("narr");
+  e.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+  bar();
+}
+
+function summary() {
+  const s = { total: order.length, approved: 0, declined: 0, amended: 0, pending: 0 };
+  for (const st of state.statements) s[st.verdict]++;
+  return s;
+}
+
+function bar(): void {
+  const s = summary();
+  const done = s.total - s.pending;
+  const st = byId.get(order[cur]);
+  const parts = [
+    `<span>${esc(state.file)}</span>`,
+    `<span><b>${done}</b> of ${s.total} reviewed</span>`,
+    s.declined ? `<span>${s.declined} declined</span>` : "",
+    s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
+    queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
+    st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
+    state.finished
+      ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : queue ? "Finished. Opening the next document…" : "Finished. You can close this tab"}</span>`
+      : s.pending === 0 && s.total
+        ? `<span class="acc">All reviewed. ⇧Enter to finish</span>`
+        : `<span>? keys</span>`,
+  ];
+  barEl.innerHTML = parts.filter(Boolean).join("");
+}
+
+function toast(msg: string): void {
+  toastEl.textContent = msg;
+  toastEl.classList.add("on");
+  clearTimeout((toast as any).t);
+  (toast as any).t = setTimeout(() => toastEl.classList.remove("on"), 2200);
+}
+
+// ---------- actions ----------
+
+let saving: Promise<void> = Promise.resolve();
+
+/** Update the screen at once; saves go out in order behind it. */
+function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: string, record = true): void {
+  if (record) undo.push({ ids, prev: ids.map((i) => ({ ...pick(byId.get(i)!) })), cur });
+  for (const i of ids) {
+    const s = byId.get(i)!;
+    s.verdict = verdict;
+    s.amendment = verdict === "amended" ? amendment : undefined;
+    s.reason = verdict === "pending" ? undefined : reason || undefined;
+    rerender(i);
+  }
+  state.finished = false;
+  finishArmed = false;
+  bar();
+  saving = saving.then(() => backend.decide(ids, verdict, amendment, reason)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+}
+
+function pick(s: St) {
+  return { verdict: s.verdict, amendment: s.amendment, reason: s.reason };
+}
+
+function nextPending(from = cur): void {
+  for (let k = 1; k <= order.length; k++) {
+    const i = (from + k) % order.length;
+    if (byId.get(order[i])!.verdict === "pending") {
+      cur = i;
+      return focusCur();
+    }
+  }
+  focusCur();
+}
+
+function move(d: number): void {
+  cur = Math.max(0, Math.min(order.length - 1, cur + d));
+  focusCur();
+}
+
+/** Inline one-line prompt for a reason, placed right after the statement. */
+function askReason(anchor: HTMLElement, initial = ""): Promise<string | null> {
+  editing = true;
+  return new Promise((res) => {
+    const inp = document.createElement("input");
+    inp.className = "reason";
+    inp.placeholder = "reason, optional (Enter to save, Esc to skip)";
+    inp.value = initial;
+    anchor.after(inp);
+    inp.focus();
+    let closed = false;
+    const done = (v: string | null) => {
+      if (closed) return;
+      closed = true;
+      inp.remove();
+      editing = false;
+      scrollEl.focus();
+      res(v);
+    };
+    inp.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter") done(inp.value.trim());
+      else if (ev.key === "Escape") done(null);
+    });
+    inp.addEventListener("blur", () => done(inp.value.trim() || null));
+  });
+}
+
+function amendInPlace(s: St): Promise<string | null> {
+  const e = el(s.id)!;
+  editing = true;
+  return new Promise((res) => {
+    const ta = document.createElement("textarea");
+    ta.className = "edit";
+    ta.value = s.amendment ?? s.raw;
+    e.style.display = "none";
+    e.after(ta);
+    const fit = () => {
+      ta.style.height = "auto";
+      ta.style.height = ta.scrollHeight + "px";
+    };
+    fit();
+    ta.addEventListener("input", fit);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    const done = (v: string | null) => {
+      ta.remove();
+      e.style.display = "";
+      editing = false;
+      scrollEl.focus();
+      res(v);
+    };
+    ta.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        const v = ta.value.trim();
+        done(v && v !== s.raw ? v : null);
+      } else if (ev.key === "Escape") done(null);
+    });
+  });
+}
+
+function narrativeIds(s: St): string[] {
+  if (!s.narrative) return [s.id];
+  return state.statements.filter((x) => x.narrative === s.narrative && x.verdict === "pending").map((x) => x.id).concat(s.verdict === "pending" ? [] : [s.id]);
+}
+
+async function onKey(ev: KeyboardEvent): Promise<void> {
+  if (editing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (helpEl.classList.contains("on")) {
+    helpEl.classList.remove("on");
+    ev.preventDefault();
+    return;
+  }
+  if (narrEl.classList.contains("on")) return narrKey(ev);
+  const s = byId.get(order[cur]);
+  const k = ev.key;
+  if (k === "?") return void helpEl.classList.add("on");
+  if (k === "Enter" && ev.shiftKey) {
+    ev.preventDefault();
+    return finish();
+  }
+  if (!s) return;
+  switch (k) {
+    case "j":
+    case "ArrowDown":
+    case "ArrowRight":
+      ev.preventDefault();
+      return move(1);
+    case "k":
+    case "ArrowUp":
+    case "ArrowLeft":
+      ev.preventDefault();
+      return move(-1);
+    case "n":
+      return nextPending();
+    case "f":
+      document.body.classList.toggle("focus");
+      return;
+    case "g":
+      return openNarratives();
+    case "a":
+      apply([s.id], "approved", undefined, s.verdict === "approved" ? s.reason : undefined);
+      return nextPending();
+    case "A": {
+      const ids = narrativeIds(s);
+      apply(ids, "approved");
+      if (ids.length > 1) toast(`Approved ${ids.length} statements in “${s.narrative}”`);
+      return nextPending();
+    }
+    case "d":
+    case "D": {
+      ev.preventDefault();
+      const ids = k === "D" ? narrativeIds(s) : [s.id];
+      const reason = await askReason(el(s.id)!, s.verdict === "declined" ? s.reason : "");
+      apply(ids, "declined", undefined, reason ?? undefined);
+      if (ids.length > 1) toast(`Declined ${ids.length} statements in “${s.narrative}”`);
+      return nextPending();
+    }
+    case "e": {
+      ev.preventDefault();
+      const text = await amendInPlace(s);
+      if (text === null) return focusCur();
+      apply([s.id], "amended", text);
+      const reason = await askReason(el(s.id)!, "");
+      if (reason) apply([s.id], "amended", text, reason, false);
+      return nextPending();
+    }
+    case "r": {
+      if (s.verdict === "pending") return toast("Decide first, then add a reason");
+      ev.preventDefault();
+      const reason = await askReason(el(s.id)!, s.reason ?? "");
+      if (reason !== null) apply([s.id], s.verdict, s.amendment, reason);
+      return focusCur();
+    }
+    case "x":
+    case "Backspace":
+      ev.preventDefault();
+      return apply([s.id], "pending");
+    case "u": {
+      const last = undo.pop();
+      if (!last) return toast("Nothing to undo");
+      for (let i = 0; i < last.ids.length; i++) {
+        const p = last.prev[i];
+        apply([last.ids[i]], p.verdict, p.amendment, p.reason, false);
+      }
+      cur = last.cur;
+      return focusCur();
+    }
+  }
+}
+
+async function finish(): Promise<void> {
+  const s = summary();
+  if (s.pending > 0 && !finishArmed) {
+    finishArmed = true;
+    return toast(`${s.pending} still pending. ⇧Enter again to finish anyway`);
+  }
+  finishArmed = false;
+  try {
+    await saving;
+    await backend.finish(state);
+    state.finished = true;
+    bar();
+    toast("Review finished");
+    if (queue) setTimeout(() => location.assign("/queue"), 900);
+  } catch (e) {
+    toast(`Could not finish: ${(e as Error).message}`);
+  }
+}
+
+// ---------- narratives overview ----------
+
+let narrSel = 0;
+let narrNames: string[] = [];
+
+function openNarratives(): void {
+  const groups = new Map<string, St[]>();
+  for (const s of state.statements) if (s.narrative) groups.set(s.narrative, [...(groups.get(s.narrative) ?? []), s]);
+  narrNames = [...groups.keys()];
+  if (!narrNames.length) return toast("No narratives tagged in this review");
+  const list = $("narrList");
+  list.innerHTML = narrNames
+    .map((n, i) => {
+      const g = groups.get(n)!;
+      const c = (v: Verdict) => g.filter((x) => x.verdict === v).length;
+      return `<div class="row" data-i="${i}"><span>${esc(n)}</span><span class="muted">${g.length} · ${c("pending")} pending · ${c("declined")} declined</span></div>`;
+    })
+    .join("");
+  narrSel = Math.max(0, narrNames.indexOf(byId.get(order[cur])?.narrative ?? ""));
+  paintNarr();
+  narrEl.classList.add("on");
+  list.querySelectorAll<HTMLElement>(".row").forEach((r) => r.addEventListener("click", () => jumpNarr(Number(r.dataset.i))));
+}
+
+function paintNarr(): void {
+  $("narrList").querySelectorAll(".row").forEach((r, i) => r.classList.toggle("sel", i === narrSel));
+}
+
+function jumpNarr(i: number): void {
+  narrEl.classList.remove("on");
+  const n = narrNames[i];
+  const idx = order.findIndex((id) => byId.get(id)!.narrative === n && byId.get(id)!.verdict === "pending");
+  cur = idx >= 0 ? idx : order.findIndex((id) => byId.get(id)!.narrative === n);
+  focusCur();
+}
+
+function narrKey(ev: KeyboardEvent): void {
+  ev.preventDefault();
+  if (ev.key === "Escape" || ev.key === "g") narrEl.classList.remove("on");
+  else if (ev.key === "ArrowDown" || ev.key === "j") narrSel = Math.min(narrNames.length - 1, narrSel + 1);
+  else if (ev.key === "ArrowUp" || ev.key === "k") narrSel = Math.max(0, narrSel - 1);
+  else if (ev.key === "Enter") return jumpNarr(narrSel);
+  paintNarr();
+}
+
+// ---------- boot ----------
+
+async function boot(): Promise<void> {
+  const b = (window as any).__MRGN_BOOT__;
+  if (b?.empty) {
+    document.title = "mrgn";
+    $("empty").style.display = "block";
+    $("empty").textContent = b.watch ? "The review queue is empty. Waiting for new documents…" : "The review queue is empty. You can close this tab.";
+    if (b.watch) setTimeout(() => location.reload(), 3000);
+    return;
+  }
+  if (b?.queue && typeof b.queue === "object") queue = b.queue;
+  backend = b?.api ? httpBackend(b.api) : await mcpBackend();
+  state = await backend.load();
+  byId = new Map(state.statements.map((s) => [s.id, s]));
+  order = state.pieces.filter((p): p is { kind: "stmt"; id: string } => p.kind === "stmt").map((p) => p.id);
+  document.title = `${state.file} · mrgn`;
+  const firstPending = order.findIndex((id) => byId.get(id)!.verdict === "pending");
+  cur = firstPending >= 0 ? firstPending : 0;
+  render();
+  scrollEl.focus();
+  document.addEventListener("keydown", (e) => void onKey(e));
+  docEl.addEventListener("click", (e) => {
+    const t = (e.target as HTMLElement).closest(".st") as HTMLElement | null;
+    if (!t || editing) return;
+    cur = order.indexOf(t.dataset.id!);
+    focusCur();
+  });
+}
+
+boot().catch((e) => {
+  $("empty").style.display = "block";
+  $("empty").textContent = `Could not load the review: ${e?.message ?? e}`;
+});

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mrgn</title>
+<style>
+:root {
+  --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1f8ec9;
+  --decline: #a8a8a1; --sel: rgba(31,142,201,.08);
+  --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Mono S", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --dim: .26;
+}
+:root[data-theme="dark"] {
+  --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
+  --decline: #6b6b66; --sel: rgba(79,179,230,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
+    --decline: #6b6b66; --sel: rgba(79,179,230,.10);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+body { font: 17px/1.75 var(--font); -webkit-font-smoothing: antialiased; }
+#scroll { height: 100%; overflow-y: auto; outline: none; }
+#doc {
+  max-width: 68ch; margin: 0 auto; padding: 42vh 28px 50vh;
+  white-space: pre-wrap; word-wrap: break-word; tab-size: 4;
+}
+/* Dimming mixes each colour toward the background (no opacity, so text stays crisp). */
+.ctx, .st { --k: 100%; transition: color .25s; }
+.ctx { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+.ctx .h { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); font-weight: 600; }
+.st { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); cursor: pointer; }
+.st.approved { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); }
+.st.declined, .st.amended .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); text-decoration: line-through; text-decoration-thickness: 1px; }
+.st.amended .new { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); }
+.st .mk { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+.st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
+.st.cur .why { display: inline; }
+.st.cur { --k: 100%; }
+.st.cur.pending { color: var(--ink); }
+body.focus .ctx { --k: 45%; }
+body.focus .st:not(.cur) { --k: 34%; }
+body.focus .st.approved:not(.cur) { --k: 42%; }
+body.focus .st.narr:not(.cur) { --k: 60%; }
+textarea.edit, input.reason {
+  font: inherit; color: var(--ink); background: var(--sel); border: 0; outline: none;
+  width: 100%; display: block; padding: 4px 8px; margin: 6px 0; border-radius: 3px; resize: none;
+}
+input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
+#bar {
+  position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 20px 12px;
+  font-size: 12.5px; color: var(--soft); background: linear-gradient(transparent, var(--bg) 40%);
+  display: flex; justify-content: center; gap: 1.6em; pointer-events: none; white-space: nowrap; overflow: hidden;
+}
+#bar b { color: var(--ink); font-weight: 600; }
+#bar .acc { color: var(--accent); }
+.overlay {
+  position: fixed; inset: 0; background: var(--bg); opacity: .97; display: none;
+  align-items: center; justify-content: center; padding: 24px; overflow: auto;
+}
+.overlay.on { display: flex; }
+.overlay .box { max-width: 60ch; width: 100%; font-size: 15px; line-height: 1.9; }
+.overlay h2 { font-size: 15px; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
+.overlay kbd { display: inline-block; min-width: 4.5em; color: var(--accent); font-family: inherit; }
+.overlay .muted { color: var(--soft); }
+.overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
+.overlay .row.sel { background: var(--sel); }
+#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; color: var(--soft); opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast.on { opacity: 1; }
+#empty { display: none; text-align: center; color: var(--soft); padding-top: 40vh; }
+</style>
+<!--BOOT-->
+</head>
+<body class="focus">
+<div id="scroll" tabindex="0"><div id="doc"></div><div id="empty">Loading…</div></div>
+<div id="bar"></div>
+<div id="toast"></div>
+<div class="overlay" id="help"><div class="box">
+  <h2>Keys</h2>
+  <div><kbd>A</kbd>approve</div>
+  <div><kbd>D</kbd>decline <span class="muted">then a reason, or Esc to skip it</span></div>
+  <div><kbd>E</kbd>amend <span class="muted">rewrite in place, Enter saves, Shift+Enter new line</span></div>
+  <div><kbd>R</kbd>add or edit the reason</div>
+  <div><kbd>X</kbd>back to pending</div>
+  <div><kbd>U</kbd>undo</div>
+  <div><kbd>J K</kbd>next, previous <span class="muted">(or arrows)</span></div>
+  <div><kbd>N</kbd>next pending</div>
+  <div><kbd>⇧A ⇧D</kbd>approve or decline the whole narrative</div>
+  <div><kbd>G</kbd>narratives</div>
+  <div><kbd>F</kbd>focus on or off</div>
+  <div><kbd>⇧Enter</kbd>finish the review</div>
+  <div><kbd>?</kbd>this help</div>
+</div></div>
+<div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
+  <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
+<script>/*APP*/</script>
+</body>
+</html>

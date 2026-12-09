@@ -1,0 +1,133 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import type { AddressInfo } from "node:net";
+import type { ReviewSession } from "./core/session.js";
+import type { Verdict } from "./core/ledger.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+let uiCache: string | undefined;
+/** The single-file review UI, built by `npm run build:ui`. */
+export function uiHtml(): string {
+  uiCache ??= readFileSync(join(here, "ui.html"), "utf8");
+  return uiCache;
+}
+
+const VERDICTS: Verdict[] = ["pending", "approved", "declined", "amended"];
+
+function body(req: IncomingMessage): Promise<any> {
+  return new Promise((res, rej) => {
+    let data = "";
+    req.on("data", (c) => {
+      data += c;
+      if (data.length > 5_000_000) rej(new Error("Body too large"));
+    });
+    req.on("end", () => {
+      try {
+        res(data ? JSON.parse(data) : {});
+      } catch (e) {
+        rej(e);
+      }
+    });
+  });
+}
+
+function send(res: ServerResponse, code: number, payload: unknown, type = "application/json"): void {
+  res.writeHead(code, { "content-type": type, "cache-control": "no-store" });
+  res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
+}
+
+/** A local web server that serves review sessions at /s/<id>. One per process. */
+export class ReviewHttp {
+  private server?: Server;
+  private sessions = new Map<string, ReviewSession>();
+  port = 0;
+  /** Set when working through the queue: returns the session to show now, or nothing when the queue is empty. */
+  queueProvider?: () => ReviewSession | undefined;
+  queueInfo?: () => { position: number; total: number };
+  /** Queue page keeps polling for new documents instead of saying it is done. */
+  watch = false;
+  private queueIds = new Set<string>();
+
+  constructor(private host = "127.0.0.1", private wantedPort = 0) {}
+
+  add(s: ReviewSession, fromQueue = false): void {
+    this.sessions.set(s.id, s);
+    if (fromQueue) this.queueIds.add(s.id);
+  }
+
+  queueUrl(): string {
+    return `http://${this.host}:${this.port}/queue`;
+  }
+
+  async start(): Promise<void> {
+    if (this.server) return;
+    this.server = createServer((req, res) => {
+      this.handle(req, res).catch((e) => send(res, 400, { error: String(e?.message ?? e) }));
+    });
+    await new Promise<void>((res, rej) => {
+      this.server!.once("error", rej);
+      this.server!.listen(this.wantedPort, this.host, () => res());
+    });
+    this.port = (this.server.address() as AddressInfo).port;
+  }
+
+  url(s: ReviewSession): string {
+    return `http://${this.host}:${this.port}/s/${s.id}`;
+  }
+
+  close(): void {
+    this.server?.close();
+    this.server = undefined;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const u = new URL(req.url ?? "/", "http://x");
+    if (u.pathname === "/favicon.ico") return void res.writeHead(204).end();
+    if (u.pathname === "/queue" && req.method === "GET") {
+      const next = this.queueProvider?.();
+      if (next) {
+        res.writeHead(302, { location: `/s/${next.id}`, "cache-control": "no-store" });
+        return void res.end();
+      }
+      return send(res, 200, uiHtml().replace("<!--BOOT-->", `<script>window.__MRGN_BOOT__=${JSON.stringify({ empty: true, watch: this.watch })}</script>`), "text/html; charset=utf-8");
+    }
+    const page = /^\/s\/([a-f0-9]+)\/?$/.exec(u.pathname);
+    if (page && req.method === "GET") {
+      const s = this.sessions.get(page[1]);
+      if (!s) return send(res, 404, "Review session not found. It may have ended.", "text/plain");
+      const boot = `<script>window.__MRGN_BOOT__=${JSON.stringify({ api: `/api/s/${s.id}`, queue: this.queueIds.has(s.id) ? this.queueInfo?.() ?? true : undefined })}</script>`;
+      return send(res, 200, uiHtml().replace("<!--BOOT-->", boot), "text/html; charset=utf-8");
+    }
+    const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish)$/.exec(u.pathname);
+    if (!api) return send(res, 404, { error: "Not found" });
+    const s = this.sessions.get(api[1]);
+    if (!s) return send(res, 404, { error: "Session not found" });
+    if (api[2] === "state") return send(res, 200, s.uiState());
+    if (req.method !== "POST") return send(res, 405, { error: "POST only" });
+    const b = await body(req);
+    if (api[2] === "decide") {
+      if (!VERDICTS.includes(b.verdict)) throw new Error("verdict must be one of " + VERDICTS.join(", "));
+      s.decide(Array.isArray(b.ids) ? b.ids : [b.id], b.verdict, b.amendment, b.reason);
+      return send(res, 200, s.uiState());
+    }
+    s.finish();
+    return send(res, 200, s.uiState());
+  }
+}
+
+/** Open a URL in the default browser. Best effort; the URL is printed too. */
+export function openBrowser(url: string): void {
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  try {
+    const p = spawn(cmd, args, { stdio: "ignore", detached: true });
+    p.on("error", () => {});
+    p.unref();
+  } catch {
+    /* no browser available: the caller prints the URL */
+  }
+}

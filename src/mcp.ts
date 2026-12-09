@@ -1,0 +1,214 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { resolve } from "node:path";
+import { APP_NAME, APP_VERSION } from "./name.js";
+import { ReviewSession, readResult, finalizeFile } from "./core/session.js";
+import { segment } from "./core/segment.js";
+import { readFileSync } from "node:fs";
+import { ReviewHttp, openBrowser, uiHtml } from "./http.js";
+import { enqueue, readQueue, pendingCount } from "./core/queue.js";
+
+const UI_URI = `ui://${APP_NAME}/review.html`;
+const UI_MIME = "text/html;profile=mcp-app";
+const UI_EXTENSION = "io.modelcontextprotocol/ui";
+
+const INSTRUCTIONS = `${APP_NAME} lets a person review a long Markdown document statement by statement: approve, decline or amend each sentence.
+Workflow:
+1. Optional: call ${APP_NAME}_segment to list statements, then tag them with narratives (the line of argument each one serves) and pass them to ${APP_NAME}_open.
+2. Call ${APP_NAME}_open with the file path. In hosts with MCP Apps the review appears inline; otherwise give the person the returned URL (a browser tab is opened on this machine).
+3. Call ${APP_NAME}_result with wait_seconds to block until the person finishes (repeat while outcome is "incomplete" and status is "in_review").
+Not urgent? ${APP_NAME}_queue_add puts files in the person's review queue instead; check back with ${APP_NAME}_queue_list or ${APP_NAME}_result.
+4. Act on the result: drop declined statements, use amendment text for amended ones, treat reasons as instructions. The file already holds CriticMarkup; ${APP_NAME}_finalize writes clean Markdown.
+Never decide verdicts on the person's behalf.`;
+
+function text(t: string, structured?: Record<string, unknown>) {
+  return { content: [{ type: "text" as const, text: t }], ...(structured ? { structuredContent: structured } : {}) };
+}
+
+export async function runMcp(): Promise<void> {
+  const http = new ReviewHttp();
+  const byPath = new Map<string, ReviewSession>();
+  const byId = new Map<string, ReviewSession>();
+  const server = new McpServer({ name: APP_NAME, version: APP_VERSION }, { instructions: INSTRUCTIONS });
+
+  const clientHasUi = (): boolean => {
+    const caps = server.server.getClientCapabilities() as any;
+    return Boolean(caps?.extensions?.[UI_EXTENSION]);
+  };
+
+  const session = (id: string): ReviewSession => {
+    const s = byId.get(id);
+    if (!s) throw new Error(`No live review session ${id}. Call ${APP_NAME}_open again.`);
+    return s;
+  };
+
+  server.registerResource(
+    "review-ui",
+    UI_URI,
+    { title: `${APP_NAME} review stream`, mimeType: UI_MIME, _meta: { ui: { prefersBorder: false } } },
+    async () => ({ contents: [{ uri: UI_URI, mimeType: UI_MIME, text: uiHtml() }] }),
+  );
+
+  server.registerTool(
+    `${APP_NAME}_segment`,
+    {
+      title: "List statements",
+      description: "Split a Markdown file into reviewable statements (sentences of prose). Returns id, line, heading path and text for each. Use the ids to tag narratives before opening a review.",
+      inputSchema: { path: z.string().describe("Path to the Markdown file") },
+    },
+    async ({ path }) => {
+      const seg = segment(readFileSync(resolve(path), "utf8"));
+      const statements = seg.statements.map((s) => ({ id: s.id, line: s.line, headingPath: s.headingPath, text: s.text }));
+      return text(JSON.stringify({ file: resolve(path), count: statements.length, statements }, null, 1), { statements });
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_open`,
+    {
+      title: "Open a review",
+      description:
+        "Open a statement-by-statement review of a Markdown file for the person. Shows the review inline where the host supports MCP Apps, and always returns a local URL. Verdicts are saved to <file>.mrgn.json as they are made. Follow with " +
+        `${APP_NAME}_result.`,
+      inputSchema: {
+        path: z.string().describe("Path to the Markdown file"),
+        narratives: z.record(z.string(), z.string()).optional().describe("Statement id -> narrative tag, from " + `${APP_NAME}_segment`),
+        fresh: z.boolean().optional().describe("Ignore any earlier review of this file and start over"),
+        open_browser: z.boolean().optional().describe("Open a browser tab on this machine. Default: only when the host cannot show the inline UI"),
+      },
+      _meta: { ui: { resourceUri: UI_URI }, "ui/resourceUri": UI_URI },
+    },
+    async ({ path, narratives, fresh, open_browser }) => {
+      const abs = resolve(path);
+      let s = byPath.get(abs);
+      if (!s || s.finished || fresh) {
+        s = ReviewSession.open(abs, { narratives, fresh });
+        byPath.set(abs, s);
+        byId.set(s.id, s);
+        s.saveLedger();
+      } else if (narratives) s.setNarratives(narratives);
+      await http.start();
+      http.add(s);
+      const url = http.url(s);
+      const inline = clientHasUi();
+      if (open_browser ?? !inline) openBrowser(url);
+      const sum = s.summary();
+      return text(
+        `Review open for ${abs}: ${sum.total} statements, ${sum.pending} pending.\n` +
+          (inline ? "The review is shown inline. " : "") +
+          `Browser URL: ${url}\nNext: call ${APP_NAME}_result with wait_seconds to collect the verdicts.`,
+        { sessionId: s.id, url, file: abs, summary: sum },
+      );
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_result`,
+    {
+      title: "Get review result",
+      description:
+        "Get the verdicts for a file: outcome (approved, changes_requested, incomplete), counts, every declined or amended statement with its amendment and reason, and pending ids. With wait_seconds, blocks until the person finishes or the time runs out.",
+      inputSchema: {
+        path: z.string().describe("Path to the Markdown file"),
+        wait_seconds: z.number().int().min(0).max(3600).optional().describe("Wait up to this long for the person to finish. Default 0"),
+      },
+    },
+    async ({ path, wait_seconds }) => {
+      const abs = resolve(path);
+      const s = byPath.get(abs);
+      if (s && wait_seconds) await s.waitFinished(wait_seconds * 1000);
+      const r = s ? s.result() : readResult(abs);
+      return text(JSON.stringify(r, null, 1), r as unknown as Record<string, unknown>);
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_finalize`,
+    {
+      title: "Finalize document",
+      description: "Accept every CriticMarkup mark in the file (remove declined text, apply amendments, drop comments) and write clean Markdown.",
+      inputSchema: {
+        path: z.string().describe("Path to the reviewed Markdown file"),
+        out: z.string().optional().describe("Write here instead of overwriting the file"),
+      },
+    },
+    async ({ path, out }) => text(`Clean Markdown written to ${finalizeFile(path, out)}`),
+  );
+
+  server.registerTool(
+    `${APP_NAME}_queue_add`,
+    {
+      title: "Queue documents for review",
+      description:
+        `Add Markdown files to the person's review queue instead of opening a review now. The person works through the queue later with \`${APP_NAME} queue\`. ` +
+        `Collect verdicts afterwards with ${APP_NAME}_result or ${APP_NAME}_queue_list.`,
+      inputSchema: {
+        paths: z.array(z.string()).min(1).describe("Markdown files to queue"),
+        note: z.string().optional().describe("Why these need review, shown to the person"),
+        by: z.string().optional().describe("Your agent name, shown to the person. Default: agent"),
+      },
+    },
+    async ({ paths, note, by }) => {
+      const items = enqueue(paths, by ?? "agent", note);
+      return text(`Queued ${items.length}. ${pendingCount()} document(s) waiting for review.`, { items });
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_queue_list`,
+    {
+      title: "List the review queue",
+      description: "List the review queue: each document's status (queued, in_review, done, missing) and, once reviewed, its outcome.",
+      inputSchema: {},
+    },
+    async () => {
+      const items = readQueue();
+      return text(JSON.stringify(items, null, 1), { items });
+    },
+  );
+
+  // Tools below are for the inline UI only; the model does not see them.
+  const appOnly = { ui: { resourceUri: UI_URI, visibility: ["app"] } };
+
+  server.registerTool(
+    `${APP_NAME}_ui_state`,
+    { description: "UI only: full state of a review session.", inputSchema: { session_id: z.string() }, _meta: appOnly },
+    async ({ session_id }) => {
+      const st = session(session_id).uiState();
+      return text(`${st.summary.total - st.summary.pending} of ${st.summary.total} reviewed`, st as unknown as Record<string, unknown>);
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_ui_decide`,
+    {
+      description: "UI only: record the person's verdict on statements.",
+      inputSchema: {
+        session_id: z.string(),
+        ids: z.array(z.string()),
+        verdict: z.enum(["pending", "approved", "declined", "amended"]),
+        amendment: z.string().optional(),
+        reason: z.string().optional(),
+      },
+      _meta: appOnly,
+    },
+    async ({ session_id, ids, verdict, amendment, reason }) => {
+      const s = session(session_id);
+      s.decide(ids, verdict, amendment, reason);
+      const sum = s.summary();
+      return text(`${sum.total - sum.pending} of ${sum.total} reviewed`, { summary: sum });
+    },
+  );
+
+  server.registerTool(
+    `${APP_NAME}_ui_finish`,
+    { description: "UI only: the person finished the review.", inputSchema: { session_id: z.string() }, _meta: appOnly },
+    async ({ session_id }) => {
+      const r = session(session_id).finish();
+      return text(JSON.stringify(r), r as unknown as Record<string, unknown>);
+    },
+  );
+
+  await server.connect(new StdioServerTransport());
+}

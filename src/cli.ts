@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { APP_NAME, APP_VERSION } from "./name.js";
+import { ReviewSession, readResult, finalizeFile } from "./core/session.js";
+import { segment } from "./core/segment.js";
+import { ReviewHttp, openBrowser } from "./http.js";
+import { enqueue, dequeue, clearQueue, readQueue, setItem, nextQueued, pendingCount, queueFile } from "./core/queue.js";
+import type { AgentResult } from "./core/session.js";
+
+const HELP = `${APP_NAME} ${APP_VERSION}: review a Markdown document statement by statement.
+
+Usage
+  ${APP_NAME} <file.md> [options]        Open the review stream and wait until it is finished
+  ${APP_NAME} review <file.md> [options] Same as above
+  ${APP_NAME} segment <file.md>          Print the statements as JSON (id, line, headingPath, text)
+  ${APP_NAME} status <file.md>           Print the last result from <file>.mrgn.json
+  ${APP_NAME} finalize <file.md> [--out clean.md]
+                                       Accept all marks and write clean Markdown
+  ${APP_NAME} mcp                        Run the MCP server on stdio
+
+Queue (shared by you and your agents, stored in ~/.mrgn/queue.json)
+  ${APP_NAME} queue add <file.md>... [--note "why"] [--by name]
+  ${APP_NAME} queue list [--json]
+  ${APP_NAME} queue remove <file.md|id>...
+  ${APP_NAME} queue clear [--done]       Clear everything, or only finished items
+  ${APP_NAME} queue [--watch]            Review every queued document in turn;
+                                       --watch keeps waiting for new ones
+
+Review options
+  --narratives <file.json>   Statement id -> narrative tag ({"s1abc": "market is saturated"})
+  --no-open                  Do not open a browser; print the URL only
+  --port <n>                 Port for the local review page (default: random)
+  --fresh                    Ignore any earlier review of this file
+  --timeout <seconds>        Stop waiting after this long (verdicts so far are kept)
+  --mark-on-exit             Also write CriticMarkup into the file if you quit early
+
+Output
+  The result JSON goes to stdout; messages go to stderr. A queue run prints an array.
+  The file gets CriticMarkup in place ({--declined--}, {~~old~>new~~}, {>>reason<<}),
+  and <file>.mrgn.json holds the verdict ledger.
+
+Exit codes
+  0  every statement approved
+  1  at least one statement declined or amended
+  2  review not finished (statements still pending)
+  3  error`;
+
+function arg(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+function print(obj: unknown): void {
+  process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
+}
+
+async function review(file: string, args: string[]): Promise<number> {
+  const nf = arg(args, "--narratives");
+  const narratives = nf ? (JSON.parse(readFileSync(nf, "utf8")) as Record<string, string>) : undefined;
+  const s = ReviewSession.open(file, { narratives, fresh: args.includes("--fresh") });
+  s.saveLedger();
+  if (s.statements.length === 0) {
+    process.stderr.write("No reviewable statements found.\n");
+    print(s.result());
+    return 0;
+  }
+  const http = new ReviewHttp("127.0.0.1", Number(arg(args, "--port") ?? 0));
+  await http.start();
+  http.add(s);
+  const url = http.url(s);
+  process.stderr.write(`${APP_NAME}: reviewing ${s.statements.length} statements in ${s.path}\n${APP_NAME}: ${url}\n`);
+  if (!args.includes("--no-open")) openBrowser(url);
+
+  const timeout = Number(arg(args, "--timeout") ?? 0);
+  const quit = quitSignal();
+  await Promise.race([s.waitFinished(timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quit]);
+  if (!s.finished && args.includes("--mark-on-exit")) writeFileSync(s.path, s.markedDocument());
+  http.close();
+  const r = s.result();
+  process.stderr.write(`${APP_NAME}: ${r.outcome} (${r.summary.approved} approved, ${r.summary.declined} declined, ${r.summary.amended} amended, ${r.summary.pending} pending)\n`);
+  print(r);
+  return r.exitCode;
+}
+
+function quitSignal(): Promise<void> {
+  return new Promise<void>((res) => {
+    process.once("SIGINT", res);
+    process.once("SIGTERM", res);
+  });
+}
+
+async function queueCmd(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  const files = (xs: string[]) => {
+    const out: string[] = [];
+    for (let i = 0; i < xs.length; i++) {
+      if (xs[i].startsWith("--")) i++;
+      else out.push(xs[i]);
+    }
+    return out;
+  };
+  switch (sub) {
+    case "add": {
+      const f = files(rest);
+      if (!f.length) throw new Error("Nothing to add. Usage: mrgn queue add <file.md>...");
+      const items = enqueue(f, arg(rest, "--by") ?? "cli", arg(rest, "--note"));
+      process.stderr.write(`${APP_NAME}: queued ${items.length}; ${pendingCount()} waiting in total\n`);
+      return 0;
+    }
+    case "list":
+    case "ls": {
+      const items = readQueue();
+      if (rest.includes("--json")) print(items);
+      else if (!items.length) process.stdout.write("The queue is empty.\n");
+      else
+        for (const i of items)
+          process.stdout.write(`${i.id}  ${i.status.padEnd(9)} ${(i.outcome ?? "").padEnd(17)} ${i.path}  (by ${i.by}${i.note ? `: ${i.note}` : ""})\n`);
+      return 0;
+    }
+    case "remove":
+    case "rm": {
+      const n = dequeue(files(rest));
+      process.stderr.write(`${APP_NAME}: removed ${n}\n`);
+      return 0;
+    }
+    case "clear": {
+      const n = clearQueue(rest.includes("--done"));
+      process.stderr.write(`${APP_NAME}: cleared ${n}\n`);
+      return 0;
+    }
+    case "path":
+      process.stdout.write(queueFile() + "\n");
+      return 0;
+    case undefined:
+    case "run":
+    case "review":
+      return runQueue(sub ? rest : args);
+    default:
+      if (sub.startsWith("--")) return runQueue(args);
+      throw new Error(`Unknown queue command: ${sub}`);
+  }
+}
+
+async function runQueue(args: string[]): Promise<number> {
+  const watch = args.includes("--watch");
+  const http = new ReviewHttp("127.0.0.1", Number(arg(args, "--port") ?? 0));
+  const results: (AgentResult & { queueId: string; by: string; note?: string })[] = [];
+  let current: { s: ReviewSession; id: string; by: string; note?: string } | undefined;
+
+  const provider = (): ReviewSession | undefined => {
+    if (current && !current.s.finished) return current.s;
+    if (current) {
+      const r = current.s.result();
+      setItem(current.id, { status: "done", outcome: r.outcome, doneAt: new Date().toISOString() });
+      results.push({ queueId: current.id, by: current.by, note: current.note, ...r });
+      process.stderr.write(`${APP_NAME}: ${r.outcome}: ${r.file}\n`);
+      current = undefined;
+    }
+    for (;;) {
+      const it = nextQueued();
+      if (!it) return undefined;
+      try {
+        const s = ReviewSession.open(it.path);
+        s.saveLedger();
+        setItem(it.id, { status: "in_review" });
+        http.add(s, true);
+        current = { s, id: it.id, by: it.by, note: it.note };
+        return s;
+      } catch {
+        setItem(it.id, { status: "missing" });
+      }
+    }
+  };
+  http.queueProvider = provider;
+  http.queueInfo = () => ({ position: results.length + 1, total: results.length + pendingCount() });
+  http.watch = watch;
+
+  await http.start();
+  if (!provider() && !watch) {
+    process.stderr.write(`${APP_NAME}: the queue is empty\n`);
+    http.close();
+    print([]);
+    return 0;
+  }
+  process.stderr.write(`${APP_NAME}: working through the queue (${pendingCount()} waiting)\n${APP_NAME}: ${http.queueUrl()}\n`);
+  if (!args.includes("--no-open")) openBrowser(http.queueUrl());
+
+  const quit = quitSignal().then(() => "quit" as const);
+  for (;;) {
+    const s = provider();
+    if (!s) {
+      if (!watch) break;
+      const r = await Promise.race([new Promise((res) => setTimeout(res, 2000)), quit]);
+      if (r === "quit") break;
+      continue;
+    }
+    const r = await Promise.race([s.waitFinished(2 ** 31 - 1), quit]);
+    if (r === "quit") break;
+  }
+  // Let the open page load the "queue empty" screen before the server goes away.
+  await new Promise((res) => setTimeout(res, 1500));
+  http.close();
+  print(results);
+  const codes = results.map((r) => r.exitCode);
+  return current && !current.s.finished ? 2 : codes.includes(2) ? 2 : codes.includes(1) ? 1 : 0;
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [cmd, ...rest] = argv;
+  if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
+    process.stdout.write(HELP + "\n");
+    return cmd ? 0 : 3;
+  }
+  if (cmd === "-v" || cmd === "--version") {
+    process.stdout.write(APP_VERSION + "\n");
+    return 0;
+  }
+  if (cmd === "mcp") {
+    const { runMcp } = await import("./mcp.js");
+    await runMcp();
+    return -1; // keep running
+  }
+  const needFile = (f?: string): string => {
+    if (!f || f.startsWith("--")) throw new Error(`Missing file. Run ${APP_NAME} --help.`);
+    return f;
+  };
+  switch (cmd) {
+    case "queue":
+    case "q":
+      return queueCmd(rest);
+    case "review":
+      return review(needFile(rest[0]), rest.slice(1));
+    case "segment": {
+      const seg = segment(readFileSync(resolve(needFile(rest[0])), "utf8"));
+      print(seg.statements.map((s) => ({ id: s.id, line: s.line, headingPath: s.headingPath, text: s.text })));
+      return 0;
+    }
+    case "status": {
+      const r = readResult(needFile(rest[0]));
+      print(r);
+      return r.exitCode;
+    }
+    case "finalize": {
+      const out = finalizeFile(needFile(rest[0]), arg(rest, "--out"));
+      process.stderr.write(`${APP_NAME}: clean Markdown written to ${out}\n`);
+      return 0;
+    }
+    default:
+      return review(cmd, rest);
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    if (code >= 0) process.exit(code);
+  },
+  (e) => {
+    process.stderr.write(`${APP_NAME}: ${e?.message ?? e}\n`);
+    process.exit(3);
+  },
+);
