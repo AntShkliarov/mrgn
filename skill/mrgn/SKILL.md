@@ -15,7 +15,7 @@ Never approve, decline or amend on the person's behalf. Your job is to open the 
 ## Pick the door
 
 1. **MCP tools available** (`mrgn_open`, `mrgn_result`, ...): use them. Inline UI appears in hosts that support MCP Apps; otherwise a browser tab opens on the person's machine and the tool returns its URL.
-2. **Shell available**: run the CLI. Install once with `npm i -g github:AntShkliarov/mrgn`, or run without installing: `npx -y github:AntShkliarov/mrgn <command>`.
+2. **Shell available**: run the `mrgn` CLI. If `mrgn` is not on PATH, ask the person where their clone is and run `node <clone>/dist/cli.js <command>`; do not try to install it yourself.
 3. **Not urgent, or the person is away**: put it in the queue (`mrgn queue add` or `mrgn_queue_add`) and say so. They work through the queue later with `mrgn queue`.
 
 ## Steps

@@ -6,10 +6,15 @@ It is built for documents written by AI agents. Any agent can hand you a documen
 
 ## Install
 
+The repo is private, so install from a clone (Node 20+). `dist/` is committed; no build step.
+
 ```sh
-npm i -g github:AntShkliarov/mrgn     # Node 20+
+git clone git@github.com:AntShkliarov/mrgn.git ~/tools/mrgn
+cd ~/tools/mrgn && npm install --omit=dev && npm link
 mrgn --help
 ```
+
+Update with `git pull` in that folder.
 
 ## Review a document
 
@@ -64,12 +69,12 @@ mrgn queue clear --done
 ```json
 {
   "mcpServers": {
-    "mrgn": { "command": "npx", "args": ["-y", "github:AntShkliarov/mrgn", "mcp"] }
+    "mrgn": { "command": "node", "args": ["/Users/you/tools/mrgn/dist/cli.js", "mcp"] }
   }
 }
 ```
 
-Claude Code: `claude mcp add mrgn -- npx -y github:AntShkliarov/mrgn mcp`
+Claude Code: `claude mcp add mrgn -- mrgn mcp`. Use the absolute `node .../dist/cli.js` form in apps that do not see your shell PATH (Claude Desktop often does not).
 
 | Tool | What it does |
 |---|---|
