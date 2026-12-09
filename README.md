@@ -67,6 +67,12 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 
 You can also click any statement to jump to it.
 
+### Several statements at once
+
+Hold <kbd>Shift</kbd> and move to select a run of statements. One key then approves, declines or spikes all of them, with one reason or question. <kbd>E</kbd> opens the selection as one passage: the first statement takes the new text and the others are declined with the reason "merged into the amended passage", so accepting the marks gives exactly the passage you wrote. <kbd>U</kbd> undoes the whole step.
+
+<p align="center"><img src="docs/media/multi-select.gif" alt="Selecting three statements with Shift+Down and approving them, rewriting three sentences as one passage, and marking three list items as spikes" width="880"></p>
+
 ### What counts as a statement
 
 Every sentence of prose is a statement, whether it sits in a paragraph, a list or a quote. So is each table row (shown as a real table) and each code block. Headings, HTML and front matter stay on the page as context.
