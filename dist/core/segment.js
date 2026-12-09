@@ -84,6 +84,7 @@ export function segment(source) {
     const body = source.slice(fm);
     const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
     const ranges = [];
+    const pathNow = () => headingStack.filter((h) => h !== undefined);
     const headingStack = [];
     const visit = (n, ctx) => {
         if (n.type === "heading") {
@@ -105,8 +106,16 @@ export function segment(source) {
             }
             return;
         }
-        // Code, tables, HTML, math, definitions and thematic breaks are not reviewed.
-        if (["code", "table", "html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type))
+        // A fenced or indented code block is one item, reviewed as a whole.
+        if (n.type === "code") {
+            const s = n.position?.start.offset;
+            const e = n.position?.end.offset;
+            if (s !== undefined && e !== undefined && body.slice(s, e).trim())
+                ranges.push({ start: fm + s, end: fm + e, headingPath: [...pathNow()], block: "code" });
+            return;
+        }
+        // Tables, HTML, math, definitions and thematic breaks are not reviewed.
+        if (["table", "html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type))
             return;
         const next = n.type === "blockquote" ? "quote" : n.type === "listItem" ? "list" : ctx;
         for (const c of n.children ?? [])
@@ -133,7 +142,7 @@ export function segment(source) {
     const seen = new Map();
     const statements = ranges.map((r) => {
         const raw = source.slice(r.start, r.end);
-        const text = normalize(raw);
+        const text = r.block === "code" ? raw.trim() : normalize(raw);
         const base = "s" + fnv1a(text);
         const n = (seen.get(base) ?? 0) + 1;
         seen.set(base, n);

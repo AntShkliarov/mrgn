@@ -16,7 +16,7 @@ export interface Statement {
   line: number;
   headingPath: string[];
   /** Kind of block the statement sits in. */
-  block: "paragraph" | "list" | "quote";
+  block: "paragraph" | "list" | "quote" | "code";
 }
 
 /** The whole document as an ordered list of pieces: non-reviewable text and statements. */
@@ -125,6 +125,7 @@ export function segment(source: string): Segmented {
   const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }) as unknown as MdNode;
 
   const ranges: (Range & { headingPath: string[]; block: Statement["block"] })[] = [];
+  const pathNow = () => headingStack.filter((h) => h !== undefined);
   const headingStack: string[] = [];
 
   const visit = (n: MdNode, ctx: Statement["block"]): void => {
@@ -146,8 +147,15 @@ export function segment(source: string): Segmented {
       }
       return;
     }
-    // Code, tables, HTML, math, definitions and thematic breaks are not reviewed.
-    if (["code", "table", "html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type)) return;
+    // A fenced or indented code block is one item, reviewed as a whole.
+    if (n.type === "code") {
+      const s = n.position?.start.offset;
+      const e = n.position?.end.offset;
+      if (s !== undefined && e !== undefined && body.slice(s, e).trim()) ranges.push({ start: fm + s, end: fm + e, headingPath: [...pathNow()], block: "code" });
+      return;
+    }
+    // Tables, HTML, math, definitions and thematic breaks are not reviewed.
+    if (["table", "html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type)) return;
     const next: Statement["block"] = n.type === "blockquote" ? "quote" : n.type === "listItem" ? "list" : ctx;
     for (const c of n.children ?? []) visit(c, next);
   };
@@ -170,7 +178,7 @@ export function segment(source: string): Segmented {
   const seen = new Map<string, number>();
   const statements: Statement[] = ranges.map((r) => {
     const raw = source.slice(r.start, r.end);
-    const text = normalize(raw);
+    const text = r.block === "code" ? raw.trim() : normalize(raw);
     const base = "s" + fnv1a(text);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);

@@ -3,6 +3,7 @@ import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
 type Verdict = "pending" | "approved" | "declined" | "amended";
 interface St {
   id: string;
+  block?: string;
   raw: string;
   line: number;
   headingPath: string[];
@@ -134,6 +135,11 @@ function contextText(t: string): string {
 }
 
 function stmtHtml(s: St): string {
+  if (s.block === "code") {
+    const why = s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "";
+    if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
+    return esc(s.raw) + why;
+  }
   const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
   if (s.verdict === "amended") return `<span class="old">${inline(s.raw)}</span> <span class="new">${inline(s.amendment ?? "")}</span>${why}`;
   return inline(s.raw) + why;
@@ -145,7 +151,7 @@ function render(): void {
     if (p.kind === "text") html.push(`<span class="ctx">${contextText(p.text)}</span>`);
     else {
       const s = byId.get(p.id)!;
-      html.push(`<span class="st ${s.verdict}" data-id="${s.id}">${stmtHtml(s)}</span>`);
+      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}" data-id="${s.id}">${stmtHtml(s)}</span>`);
     }
   }
   docEl.innerHTML = html.join("");
@@ -162,7 +168,7 @@ function rerender(id: string): void {
   const s = byId.get(id)!;
   const e = el(id);
   if (!e) return;
-  e.className = `st ${s.verdict}${id === order[cur] ? " cur" : ""}`;
+  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}`;
   e.innerHTML = stmtHtml(s);
 }
 
@@ -306,7 +312,9 @@ function amendInPlace(s: St): Promise<string | null> {
     };
     ta.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      if (ev.key === "Enter" && !ev.shiftKey) {
+      // Prose: Enter saves. Code: Enter is a new line, Cmd/Ctrl+Enter saves.
+      const save = s.block === "code" ? ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) : ev.key === "Enter" && !ev.shiftKey;
+      if (save) {
         ev.preventDefault();
         const v = ta.value.trim();
         done(v && v !== s.raw ? v : null);

@@ -38,6 +38,8 @@ body { font: 17px/1.75 var(--font); -webkit-font-smoothing: antialiased; }
 .st.declined, .st.amended .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); text-decoration: line-through; text-decoration-thickness: 1px; }
 .st.amended .new { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); }
 .st .mk { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+.st.code { display: inline-block; width: 100%; font-size: 15px; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
+.st.code.cur { background: var(--sel); }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
 .st.cur { --k: 100%; }
@@ -83,7 +85,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <h2>Keys</h2>
   <div><kbd>A</kbd>approve</div>
   <div><kbd>D</kbd>decline <span class="muted">then a reason, or Esc to skip it</span></div>
-  <div><kbd>E</kbd>amend <span class="muted">rewrite in place, Enter saves, Shift+Enter new line</span></div>
+  <div><kbd>E</kbd>amend <span class="muted">rewrite in place, Enter saves (in code: ⌘/Ctrl+Enter)</span></div>
   <div><kbd>R</kbd>add or edit the reason</div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>

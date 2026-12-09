@@ -37,7 +37,7 @@ Open the same file again later and mrgn restores your verdicts. Sentences you ha
 |---|---|
 | A | approve |
 | D | decline, then type an optional reason (Enter) or skip it (Esc) |
-| E | amend: rewrite in place, Enter saves, Shift+Enter for a new line |
+| E | amend: rewrite in place, Enter saves, Shift+Enter for a new line (in a code block: Enter is a new line, Cmd/Ctrl+Enter saves) |
 | R | add or edit the reason |
 | X | back to pending |
 | U | undo |
@@ -129,7 +129,7 @@ An agent can group statements by the line of argument they serve. `mrgn segment`
 
 ## What is a statement
 
-One sentence of prose in a paragraph, list item or blockquote. Sentences are split with the Unicode sentence rules, never inside inline code or links, and common abbreviations (Dr., e.g., U.S.) do not end a sentence. Headings, code blocks, tables, HTML and front matter are shown dimmed and are not reviewed. Statement ids are hashes of the sentence text, so they survive edits elsewhere in the file.
+One sentence of prose in a paragraph, list item or blockquote, or one whole code block. Sentences are split with the Unicode sentence rules, never inside inline code or links, and common abbreviations (Dr., e.g., U.S.) do not end a sentence. A code block is one item: approve, decline or amend it as a whole; its marks sit on their own lines around the fences. Headings, tables, HTML and front matter are shown dimmed and are not reviewed. Statement ids are hashes of the sentence text, so they survive edits elsewhere in the file.
 
 ## Develop
 

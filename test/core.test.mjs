@@ -14,7 +14,8 @@ test("segments prose and skips code, tables and front matter", () => {
   const seg = segment(readFileSync(example, "utf8"));
   const texts = seg.statements.map((s) => s.text);
   assert.ok(texts.includes("The European market for review tooling is saturated."));
-  assert.ok(!texts.some((t) => t.includes("console.log") || t.includes("Tables are skipped") || t.includes("title:")));
+  assert.ok(seg.statements.some((s) => s.block === "code" && s.text.includes("console.log")), "code block is one item");
+  assert.ok(!texts.some((t) => t.includes("Tables are skipped") || t.includes("title:")));
   assert.ok(texts.some((t) => t.startsWith("Segmentation may split") && t.endsWith("U.S. policy.")), "abbreviations stay in one sentence");
   assert.ok(texts.includes("See [the spec](https://example.com/spec. v2) for details."), "never splits inside a link");
   const ids = new Set(seg.statements.map((s) => s.id));
@@ -93,4 +94,19 @@ test("outcomes and exit codes", () => {
   s.decide([s.statements[1].id], "amended", "Three claims.");
   assert.equal(s.result().exitCode, 1);
   assert.throws(() => s.decide([s.statements[0].id], "amended", ""), /amendment/);
+});
+
+test("code blocks are one reviewable item; marks keep fences on their own lines", () => {
+  const src = "Intro line.\n\n```sh\nrm -rf build\nnpm run build\n```\n\nOutro line.\n";
+  const seg = segment(src);
+  const code = seg.statements.find((s) => s.block === "code");
+  assert.ok(code, "code block is a statement");
+  assert.equal(code.raw, "```sh\nrm -rf build\nnpm run build\n```");
+  const declined = renderCritic(seg, { [code.id]: { verdict: "declined", reason: "dangerous" } });
+  assert.equal(declined, "Intro line.\n\n{--\n```sh\nrm -rf build\nnpm run build\n```\n--}{>>dangerous<<}\n\nOutro line.\n");
+  assert.equal(rejectAll(declined), src);
+  assert.equal(acceptAll(declined), "Intro line.\n\nOutro line.\n");
+  const amended = renderCritic(seg, { [code.id]: { verdict: "amended", amendment: "```sh\nnpm run build\n```" } });
+  assert.equal(rejectAll(amended), src);
+  assert.equal(acceptAll(amended), "Intro line.\n\n```sh\nnpm run build\n```\n\nOutro line.\n");
 });
