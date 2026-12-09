@@ -15,6 +15,7 @@ interface Spike {
   claim?: { by: string; at: string };
   findings?: Findings;
   brief: string;
+  earlier?: boolean;
 }
 interface St {
   id: string;
@@ -819,10 +820,11 @@ function paintSpikes(): void {
     .map((sp, i) => {
       const who = sp.status === "claimed" ? ` by ${esc(sp.claim?.by ?? "")}` : sp.status === "answered" ? ` by ${esc(sp.findings?.by ?? "")}` : "";
       const found = sp.findings && i === spikeSel ? `<div class="found">${esc(sp.findings.text)}</div>` : "";
-      return `<div class="spike${i === spikeSel ? " sel" : ""}" data-i="${i}">
+      const old = sp.earlier ? `<span class="old">earlier revision · the statement has changed</span> · ` : "";
+      return `<div class="spike${i === spikeSel ? " sel" : ""}${sp.earlier ? " earlier" : ""}" data-i="${i}">
         <div class="q">? ${esc(sp.question || "needs research")}</div>
         <div class="txt">${esc(sp.text)}</div>
-        <div class="muted"><span class="st-${sp.status}">${label[sp.status]}</span>${who} · ${sp.key}</div>${found}</div>`;
+        <div class="muted">${old}<span class="st-${sp.status}">${label[sp.status]}</span>${who} · ${sp.key}</div>${found}</div>`;
     })
     .join("");
   $("spikeList").querySelectorAll<HTMLElement>(".spike").forEach((r) =>
@@ -854,7 +856,16 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
   if (ev.key === "ArrowDown" || k === "j") spikeSel = Math.min(state.spikes.length - 1, spikeSel + 1);
   else if (ev.key === "ArrowUp" || k === "k") spikeSel = Math.max(0, spikeSel - 1);
   else if (!sp) return;
-  else if (ev.key === "Enter") return jumpTo(sp.id);
+  else if (sp.earlier && (ev.key === "Enter" || k === "a" || k === "d" || k === "e"))
+    return toast("This spike is from an earlier revision and its statement has changed. Read its findings, then X to drop it", 4000);
+  else if (sp.earlier && k === "x") {
+    state.spikes.splice(spikeSel, 1);
+    spikeSel = Math.max(0, Math.min(spikeSel, state.spikes.length - 1));
+    saving = saving.then(() => backend.decide([sp.id], "pending")).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+    toast("Earlier spike dropped");
+    bar();
+    if (!state.spikes.length) return closeSpikes();
+  } else if (ev.key === "Enter") return jumpTo(sp.id);
   else if (k === "p") {
     const how = await backend.dispatch(sp);
     toast(

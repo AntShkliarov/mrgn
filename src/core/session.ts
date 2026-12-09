@@ -127,6 +127,8 @@ export class ReviewSession {
   private comments: Record<string, string> = {};
   private findings: Record<string, Findings> = {};
   private claims: Record<string, { by: string; at: string }> = {};
+  /** Spikes on statements that changed in a later revision of the document. */
+  private earlier: LedgerEntry[] = [];
   docComment?: string;
   private narratives: Narratives = {};
   private createdAt?: string;
@@ -164,6 +166,13 @@ export class ReviewSession {
         if (e.findings) s.findings[e.id] = e.findings;
         if (e.claim) s.claims[e.id] = e.claim;
       }
+      // A spike whose statement was rewritten would otherwise vanish with its question and findings.
+      const seen = new Set<string>();
+      for (const e of [...(prior.earlier ?? []), ...(prior.statements ?? [])]) {
+        if (e.verdict !== "spike" || ids.has(e.id) || seen.has(e.id)) continue;
+        seen.add(e.id);
+        s.earlier.push(e);
+      }
     }
     if (opts.narratives) Object.assign(s.narratives, opts.narratives);
     return s;
@@ -192,6 +201,18 @@ export class ReviewSession {
   /** Record a verdict for one or more statements. Pending clears a verdict (undo). */
   decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string): void {
     const known = new Set(this.seg.statements.map((s) => s.id));
+    // An earlier-revision spike can only be dropped: its statement is no longer in the document.
+    const old = ids.filter((id) => !known.has(id) && this.earlier.some((e) => e.id === id));
+    if (old.length) {
+      if (verdict !== "pending") throw new Error("That spike is from an earlier revision; its statement has changed. Drop it, or mark the new statement.");
+      this.earlier = this.earlier.filter((e) => !old.includes(e.id));
+      ids = ids.filter((id) => !old.includes(id));
+      if (!ids.length) {
+        this.saveLedger();
+        this.listeners.forEach((f) => f(this));
+        return;
+      }
+    }
     for (const id of ids) {
       if (!known.has(id)) throw new Error(`Unknown statement id: ${id}`);
       if (verdict === "amended" && (amendment === undefined || amendment.trim() === "")) throw new Error("An amendment needs the new text.");
@@ -211,9 +232,17 @@ export class ReviewSession {
 
   /** Research for a spike, from an agent or a person. The spike stays open until the person decides. */
   addFindings(id: string, text: string, by = "agent"): void {
+    if (!text.trim()) throw new Error("Findings need some text.");
+    const old = this.earlier.find((e) => e.id === id);
+    if (old) {
+      old.findings = { text: text.trim(), by, at: new Date().toISOString() };
+      old.claim = undefined;
+      this.saveLedger();
+      this.listeners.forEach((f) => f(this));
+      return;
+    }
     if (!this.seg.statements.some((s) => s.id === id)) throw new Error(`Unknown statement id: ${id}`);
     if (this.verdictOf(id) !== "spike") throw new Error(`Statement ${id} is not a spike`);
-    if (!text.trim()) throw new Error("Findings need some text.");
     this.findings[id] = { text: text.trim(), by, at: new Date().toISOString() };
     delete this.claims[id];
     this.saveLedger();
@@ -222,6 +251,12 @@ export class ReviewSession {
 
   /** Mark a spike as being researched, so parallel agents do not duplicate work. */
   claim(id: string, by: string, force = false): void {
+    const old = this.earlier.find((e) => e.id === id);
+    if (old) {
+      if (old.claim && old.claim.by !== by && !force) throw new Error(`Spike already claimed by ${old.claim.by} at ${old.claim.at}. Pass force to take it over.`);
+      old.claim = { by, at: new Date().toISOString() };
+      return this.saveLedger();
+    }
     if (this.verdictOf(id) !== "spike") throw new Error(`Statement ${id} is not a spike`);
     const c = this.claims[id];
     if (c && c.by !== by && !force) throw new Error(`Spike already claimed by ${c.by} at ${c.at}. Pass force to take it over.`);
@@ -284,6 +319,7 @@ export class ReviewSession {
       outcome: outcomeOf(summary),
       summary,
       statements,
+      earlier: this.earlier.length ? this.earlier : undefined,
     };
   }
 
@@ -301,6 +337,12 @@ export class ReviewSession {
       const c = this.claims[e.id];
       const answered = this.findings[e.id]?.at;
       if (e.claim && (!c || e.claim.at > c.at) && !(answered && answered >= e.claim.at)) this.claims[e.id] = e.claim;
+    }
+    for (const e of disk?.earlier ?? []) {
+      const mine = this.earlier.find((x) => x.id === e.id);
+      if (!mine) continue;
+      if (e.findings && (!mine.findings || e.findings.at > mine.findings.at)) mine.findings = e.findings;
+      if (e.claim && (!mine.claim || e.claim.at > mine.claim.at) && !(mine.findings && mine.findings.at >= e.claim.at)) mine.claim = e.claim;
     }
   }
 
@@ -401,6 +443,8 @@ export interface Spike {
   question: string;
   /** The statements just before and after, for context. */
   context: { before?: string; after?: string };
+  /** From an earlier revision: the statement has since changed, so it can only be dropped. */
+  earlier?: boolean;
   claim?: { by: string; at: string };
   findings?: Findings;
 }
@@ -410,25 +454,24 @@ export function spikeKey(file: string, id: string): string {
 }
 
 export function spikesOf(l: Ledger, file = l.path ?? l.file): Spike[] {
-  return l.statements.flatMap((s, i) =>
-    s.verdict !== "spike"
-      ? []
-      : [
-          {
-            key: spikeKey(file, s.id),
-            status: s.findings && (!s.claim || s.findings.at >= s.claim.at) ? "answered" : s.claim ? "claimed" : "open",
-            file,
-            id: s.id,
-            line: s.line,
-            headingPath: s.headingPath,
-            text: s.text,
-            question: s.reason ?? "",
-            context: { before: l.statements[i - 1]?.text, after: l.statements[i + 1]?.text },
-            claim: s.claim,
-            findings: s.findings,
-          } satisfies Spike,
-        ],
-  );
+  const one = (s: LedgerEntry, i: number, list: LedgerEntry[], earlier: boolean): Spike => ({
+    key: spikeKey(file, s.id),
+    status: s.findings && (!s.claim || s.findings.at >= s.claim.at) ? "answered" : s.claim ? "claimed" : "open",
+    file,
+    id: s.id,
+    line: s.line,
+    headingPath: s.headingPath,
+    text: s.text,
+    question: s.reason ?? "",
+    context: earlier ? {} : { before: list[i - 1]?.text, after: list[i + 1]?.text },
+    claim: s.claim,
+    findings: s.findings,
+    ...(earlier ? { earlier: true } : {}),
+  });
+  return [
+    ...l.statements.flatMap((s, i, list) => (s.verdict === "spike" ? [one(s, i, list, false)] : [])),
+    ...(l.earlier ?? []).map((s, i, list) => one(s, i, list, true)),
+  ];
 }
 
 /**
