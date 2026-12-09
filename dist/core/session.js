@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { homeDir } from "./queue.js";
 import { segment } from "./segment.js";
 import { renderCritic, rejectAll, hasCriticMarkup, acceptAll } from "./critic.js";
 import { summarize, outcomeOf, exitCodeOf, newLedgerHeader, ledgerPathFor, } from "./ledger.js";
@@ -8,6 +11,12 @@ function atomicWrite(path, data) {
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, data);
     renameSync(tmp, path);
+}
+/** Every ledger is mirrored to ~/.mrgn/cache, so a review survives a deleted or moved sidecar. */
+function cachePathFor(mdPath) {
+    const dir = join(homeDir(), "cache");
+    mkdirSync(dir, { recursive: true });
+    return join(dir, createHash("sha256").update(mdPath).digest("hex").slice(0, 24) + ".json");
 }
 function readLedger(path) {
     if (!existsSync(path))
@@ -28,6 +37,7 @@ export class ReviewSession {
     narratives = {};
     createdAt;
     finished = false;
+    cursor;
     waiters = [];
     listeners = [];
     constructor(path, seg) {
@@ -40,12 +50,13 @@ export class ReviewSession {
         if (!existsSync(path))
             throw new Error(`File not found: ${path}`);
         const current = readFileSync(path, "utf8");
-        const prior = opts.fresh ? undefined : readLedger(ledgerPathFor(path));
+        const prior = opts.fresh ? undefined : (readLedger(ledgerPathFor(path)) ?? readLedger(cachePathFor(path)));
         // Marks in the file are ours if a ledger exists: undo them to get the text under review.
         const original = prior && hasCriticMarkup(current) ? rejectAll(current) : current;
         const s = new ReviewSession(path, segment(original));
         if (prior) {
             s.createdAt = prior.createdAt;
+            s.cursor = prior.cursor;
             const ids = new Set(s.seg.statements.map((x) => x.id));
             // Re-anchor by text: ids are hashes of the normalised statement text.
             for (const e of prior.statements ?? []) {
@@ -95,6 +106,13 @@ export class ReviewSession {
         this.saveLedger();
         this.listeners.forEach((f) => f(this));
     }
+    /** Remember where the person is, so a reopened review resumes there. */
+    setCursor(id) {
+        if (!this.seg.statements.some((s) => s.id === id) || id === this.cursor)
+            return;
+        this.cursor = id;
+        this.saveLedger();
+    }
     setNarratives(n) {
         Object.assign(this.narratives, n);
         this.saveLedger();
@@ -118,6 +136,8 @@ export class ReviewSession {
         return {
             ...newLedgerHeader(basename(this.path), this.seg.sourceHash, this.createdAt),
             status: this.finished ? "finished" : "in_review",
+            path: this.path,
+            cursor: this.cursor,
             outcome: outcomeOf(summary),
             summary,
             statements,
@@ -126,7 +146,14 @@ export class ReviewSession {
     saveLedger() {
         const l = this.ledger();
         this.createdAt = l.createdAt;
-        atomicWrite(this.ledgerPath, JSON.stringify(l, null, 2) + "\n");
+        const json = JSON.stringify(l, null, 2) + "\n";
+        atomicWrite(this.ledgerPath, json);
+        try {
+            atomicWrite(cachePathFor(this.path), json);
+        }
+        catch {
+            /* the sidecar is the source of truth; the cache is a backup */
+        }
     }
     /** The document with verdicts written in as CriticMarkup. */
     markedDocument() {
@@ -164,6 +191,7 @@ export class ReviewSession {
             file: basename(this.path),
             path: this.path,
             finished: this.finished,
+            cursor: this.cursor,
             pieces: this.seg.pieces,
             statements: this.seg.statements.map((s) => {
                 const d = this.decisions[s.id];

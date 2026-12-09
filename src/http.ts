@@ -102,13 +102,17 @@ export class ReviewHttp {
       const boot = `<script>window.__MRGN_BOOT__=${JSON.stringify({ api: `/api/s/${s.id}`, queue: this.queueIds.has(s.id) ? this.queueInfo?.() ?? true : undefined })}</script>`;
       return send(res, 200, uiHtml().replace("<!--BOOT-->", boot), "text/html; charset=utf-8");
     }
-    const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish)$/.exec(u.pathname);
+    const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish|cursor)$/.exec(u.pathname);
     if (!api) return send(res, 404, { error: "Not found" });
     const s = this.sessions.get(api[1]);
     if (!s) return send(res, 404, { error: "Session not found" });
     if (api[2] === "state") return send(res, 200, s.uiState());
     if (req.method !== "POST") return send(res, 405, { error: "POST only" });
     const b = await body(req);
+    if (api[2] === "cursor") {
+      s.setCursor(String(b.id));
+      return send(res, 200, { ok: true });
+    }
     if (api[2] === "decide") {
       if (!VERDICTS.includes(b.verdict)) throw new Error("verdict must be one of " + VERDICTS.join(", "));
       s.decide(Array.isArray(b.ids) ? b.ids : [b.id], b.verdict, b.amendment, b.reason);

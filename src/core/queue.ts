@@ -16,11 +16,16 @@ export interface QueueItem {
   doneAt?: string;
 }
 
-/** The queue is one JSON file shared by every agent and terminal on this machine. */
-export function queueFile(): string {
+/** mrgn's own folder: ~/.mrgn, or $MRGN_HOME. */
+export function homeDir(): string {
   const dir = process.env.MRGN_HOME ?? join(homedir(), ".mrgn");
   mkdirSync(dir, { recursive: true });
-  return join(dir, "queue.json");
+  return dir;
+}
+
+/** The queue is one JSON file shared by every agent and terminal on this machine. */
+export function queueFile(): string {
+  return join(homeDir(), "queue.json");
 }
 
 export function readQueue(): QueueItem[] {

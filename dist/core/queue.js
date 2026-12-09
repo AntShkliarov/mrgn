@@ -2,11 +2,15 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-/** The queue is one JSON file shared by every agent and terminal on this machine. */
-export function queueFile() {
+/** mrgn's own folder: ~/.mrgn, or $MRGN_HOME. */
+export function homeDir() {
     const dir = process.env.MRGN_HOME ?? join(homedir(), ".mrgn");
     mkdirSync(dir, { recursive: true });
-    return join(dir, "queue.json");
+    return dir;
+}
+/** The queue is one JSON file shared by every agent and terminal on this machine. */
+export function queueFile() {
+    return join(homeDir(), "queue.json");
 }
 export function readQueue() {
     const f = queueFile();

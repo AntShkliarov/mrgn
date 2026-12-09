@@ -39,6 +39,10 @@ export interface Ledger {
   createdAt: string;
   updatedAt: string;
   status: "in_review" | "finished";
+  /** Absolute path of the reviewed file (used by the cache). */
+  path?: string;
+  /** Statement the person was on when they last moved, to resume there. */
+  cursor?: string;
   outcome: Outcome;
   summary: Summary;
   statements: LedgerEntry[];

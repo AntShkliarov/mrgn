@@ -27,7 +27,7 @@ A browser tab opens with the review stream. When you finish (Shift+Enter), mrgn 
 - `notes.md` with your verdicts as [CriticMarkup](https://criticmarkup.com): `{--declined text--}{>>reason<<}`, `{~~old~>new~~}{>>reason<<}`. Approved and pending statements are untouched.
 - `notes.mrgn.json`, the ledger: per statement its id, line, heading path, text, narrative, verdict, amendment, reason and time.
 
-Open the same file again later and mrgn restores your verdicts. Sentences you have since edited come back as pending; unchanged ones keep their verdict.
+Every verdict is saved the moment you make it, to `notes.mrgn.json` and to a backup in `~/.mrgn/cache/`. If you close the tab or stop mrgn halfway, open the same file again and you are back where you left off: same verdicts, same statement selected. The `.md` file itself is only changed when you finish. Open it again after finishing and mrgn restores your verdicts too. `--fresh` starts over. Sentences you have since edited come back as pending; unchanged ones keep their verdict.
 
 `mrgn finalize notes.md` accepts every mark and leaves clean Markdown (`--out clean.md` to keep the marked copy).
 

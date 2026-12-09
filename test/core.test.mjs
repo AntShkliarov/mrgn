@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, copyFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { segment } from "../dist/core/segment.js";
@@ -8,6 +8,7 @@ import { renderCritic, rejectAll, acceptAll } from "../dist/core/critic.js";
 import { ReviewSession, readResult, finalizeFile } from "../dist/core/session.js";
 
 const example = new URL("../examples/strategy.md", import.meta.url).pathname;
+process.env.MRGN_HOME = mkdtempSync(join(tmpdir(), "mrgn-home-"));
 const tmp = () => mkdtempSync(join(tmpdir(), "mrgn-"));
 
 test("segments prose and skips code, tables and front matter", () => {
@@ -126,4 +127,27 @@ test("table rows: marks go inside cells, the table stays valid, accept drops dec
   assert.equal(marked, "Intro.\n\n| Claim | Share |\n|---|---:|\n| Acme leads | {~~60%~>55%~~}{>>2024 data<<} |\n| {--Beta follows--} | {--25%--}{>>unsourced<<} |\n\nEnd.\n");
   assert.equal(rejectAll(marked), src);
   assert.equal(acceptAll(marked), "Intro.\n\n| Claim | Share |\n|---|---:|\n| Acme leads | 55% |\n\nEnd.\n");
+});
+
+test("an interrupted review resumes: verdicts and position come back, from the cache if the sidecar is gone", () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  copyFileSync(example, f);
+  const s = ReviewSession.open(f);
+  const [a, b, c] = s.statements.map((x) => x.id);
+  s.decide([a], "approved");
+  s.decide([b], "declined", undefined, "weak");
+  s.setCursor(c);
+  // No finish(): the process dies here.
+  const again = ReviewSession.open(f);
+  assert.equal(again.verdictOf(a), "approved");
+  assert.equal(again.verdictOf(b), "declined");
+  assert.equal(again.uiState().cursor, c);
+  assert.equal(readFileSync(f, "utf8"), readFileSync(example, "utf8"), "the document is untouched until finish");
+
+  unlinkSync(join(dir, "doc.mrgn.json"));
+  const fromCache = ReviewSession.open(f);
+  assert.equal(fromCache.verdictOf(b), "declined");
+  assert.equal(fromCache.uiState().cursor, c);
+  assert.equal(ReviewSession.open(f, { fresh: true }).summary().pending, fromCache.statements.length);
 });

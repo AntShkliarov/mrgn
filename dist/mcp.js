@@ -146,6 +146,10 @@ export async function runMcp() {
         const sum = s.summary();
         return text(`${sum.total - sum.pending} of ${sum.total} reviewed`, { summary: sum });
     });
+    server.registerTool(`${APP_NAME}_ui_cursor`, { description: "UI only: remember which statement the person is on.", inputSchema: { session_id: z.string(), id: z.string() }, _meta: appOnly }, async ({ session_id, id }) => {
+        session(session_id).setCursor(id);
+        return text("ok");
+    });
     server.registerTool(`${APP_NAME}_ui_finish`, { description: "UI only: the person finished the review.", inputSchema: { session_id: z.string() }, _meta: appOnly }, async ({ session_id }) => {
         const r = session(session_id).finish();
         return text(JSON.stringify(r), r);

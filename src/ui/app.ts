@@ -14,6 +14,7 @@ interface St {
 }
 type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
 interface State {
+  cursor?: string;
   sessionId: string;
   file: string;
   path: string;
@@ -26,6 +27,7 @@ interface Backend {
   load(): Promise<State>;
   decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string): Promise<void>;
   finish(st: State): Promise<void>;
+  cursor(id: string): Promise<void>;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -59,6 +61,7 @@ function httpBackend(api: string): Backend {
     load: async () => (await fetch(api + "/state")).json(),
     decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
     finish: async () => void (await post("/finish", {})),
+    cursor: async (id) => void (await post("/cursor", { id })),
   };
 }
 
@@ -77,6 +80,7 @@ function mcpBackend(): Promise<Backend> {
         const r = await app.callServerTool({ name: `${toolPrefix}_ui_decide`, arguments: { session_id: sessionId, ids, verdict, amendment, reason } });
         if (r.isError) throw new Error(String((r.content?.[0] as any)?.text ?? "Could not save"));
       },
+      cursor: async (id) => void (await app.callServerTool({ name: `${toolPrefix}_ui_cursor`, arguments: { session_id: sessionId, id } })),
       finish: async (st) => {
         await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId } });
         const s = summary();
@@ -249,6 +253,9 @@ function focusCur(smooth = true): void {
   if (n) for (const s of state.statements) if (s.narrative === n && s.id !== id) el(s.id)?.classList.add("narr");
   e.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
   bar();
+  // Save the position, at most once a second, so a reopened review resumes here.
+  clearTimeout(cursorTimer);
+  cursorTimer = setTimeout(() => backend.cursor(id).catch(() => {}), 1000);
 }
 
 function summary() {
@@ -286,6 +293,7 @@ function toast(msg: string): void {
 
 // ---------- actions ----------
 
+let cursorTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
 
 /** Update the screen at once; saves go out in order behind it. */
@@ -577,7 +585,8 @@ async function boot(): Promise<void> {
   order = flat(state.pieces);
   document.title = `${state.file} · mrgn`;
   const firstPending = order.findIndex((id) => byId.get(id)!.verdict === "pending");
-  cur = firstPending >= 0 ? firstPending : 0;
+  const resume = state.cursor ? order.indexOf(state.cursor) : -1;
+  cur = resume >= 0 ? resume : firstPending >= 0 ? firstPending : 0;
   render();
   scrollEl.focus();
   document.addEventListener("keydown", (e) => void onKey(e));
