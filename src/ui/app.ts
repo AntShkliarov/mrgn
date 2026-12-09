@@ -70,7 +70,7 @@ function httpBackend(api: string): Backend {
 }
 
 function mcpBackend(): Promise<Backend> {
-  const app = new App({ name: "mrgn", version: "0.1.0" }, {});
+  const app = new App({ name: "mrgn", version: "0.2.0" }, {});
   let sessionId = "";
   let toolPrefix = "mrgn";
   return new Promise((resolveBackend) => {
@@ -293,7 +293,7 @@ function bar(): void {
       ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : queue ? "Finished. Opening the next document…" : "Finished. You can close this tab"}</span>`
       : s.pending === 0 && s.total
         ? `<span class="acc">All reviewed. ⇧Enter to finish</span>`
-        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>?</b> all keys</span>`,
+        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>C</b> comment  <b>?</b> all keys</span>`,
   ];
   barEl.innerHTML = parts.filter(Boolean).join("");
 }
