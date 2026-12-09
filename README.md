@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.png">
-    <img src="docs/media/logo-light.png" alt="mrgn" width="560">
+    <img src="docs/media/logo-light.png" alt="margin (mrgn)" width="560">
   </picture>
 </p>
 
