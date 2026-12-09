@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mrgn: review long Markdown one statement at a time</title>
+<meta name="description" content="Approve, decline or amend every sentence an AI wrote, in a quiet, keyboard-only stream. CLI, MCP server with an inline UI, and an agent skill.">
+<meta property="og:title" content="mrgn">
+<meta property="og:description" content="Review long Markdown one statement at a time.">
+<meta property="og:image" content="media/review-light.png">
+<link rel="icon" href="media/icon.svg" type="image/svg+xml">
+<style>
+:root {
+  --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #d9d9d3; --accent: #1f8ec9;
+  --font: "iA Writer Duo S", "iA Writer Duo V", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #34342f; --accent: #4fb3e6; }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--ink); }
+body { margin: 0; font: 17px/1.75 var(--font); -webkit-font-smoothing: antialiased; }
+main { max-width: 68ch; margin: 0 auto; padding: 14vh 24px 10vh; }
+a { color: inherit; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+a:hover { color: var(--accent); text-decoration-color: currentColor; }
+img { display: block; max-width: 100%; height: auto; }
+.logo { width: 300px; margin: 0 0 3.2em -3px; }
+h1 { font-size: inherit; font-weight: 600; margin: 0 0 1em; }
+h2 { font-size: inherit; font-weight: 600; margin: 4em 0 1em; color: var(--soft); }
+p { margin: 0 0 1em; }
+kbd { font: inherit; color: var(--accent); }
+code { font: inherit; }
+.cmd { position: relative; margin: 2em 0; padding: 14px 64px 14px 18px; border-left: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); white-space: pre; overflow-x: auto; }
+.cmd .p { color: var(--soft); user-select: none; }
+.copy { position: absolute; top: 12px; right: 12px; font: 13px var(--font); color: var(--soft); background: none; border: 0; cursor: pointer; padding: 2px 4px; }
+.copy:hover { color: var(--accent); }
+figure { margin: 3em calc(50% - min(50vw, 470px) + 12px); }
+figure img { border-radius: 6px; box-shadow: 0 1px 0 var(--faint), 0 12px 40px rgba(0,0,0,.08); }
+figcaption { font-size: 13px; color: var(--soft); text-align: center; margin-top: 1em; }
+
+/* the page reads like mrgn: one statement in focus, the rest fades back */
+.s { transition: color .3s; }
+body.focus .s { color: color-mix(in srgb, var(--ink) 30%, var(--bg)); }
+body.focus .s.cur { color: var(--ink); }
+body.focus .s kbd { color: inherit; }
+body.focus .s.cur kbd { color: var(--accent); }
+
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: .2em 2.2em; margin: 0; }
+.keys dt { color: var(--accent); }
+.keys dd { margin: 0; }
+footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; gap: 1.6em; flex-wrap: wrap; }
+.hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12.5px; color: var(--soft); background: var(--bg); padding: 4px 12px; border-radius: 99px; box-shadow: 0 0 0 1px var(--faint); }
+@media (max-width: 640px) { body { font-size: 15.5px; } main { padding-top: 9vh; } .hint { display: none; } }
+</style>
+</head>
+<body class="focus">
+<main>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.png">
+    <img class="logo" src="media/logo-light.png" alt="mrgn" width="1374" height="280">
+  </picture>
+
+  <h1 class="s">Review long Markdown one statement at a time.</h1>
+  <p class="s">Approve, decline or amend every sentence an AI wrote, in a quiet, keyboard-only stream.</p>
+  <p class="s">Any agent can hand you a document and get your verdicts back as data.</p>
+
+  <div class="cmd"><span class="p">$ </span>npm i -g @mrgn/cli
+<span class="p">$ </span>mrgn plan.md<button class="copy" data-copy="npm i -g @mrgn/cli">copy</button></div>
+
+  <figure>
+    <img src="media/demo.gif" alt="Reviewing a launch plan in mrgn: approving, amending and declining statements with the keyboard" width="1920" height="1230">
+  </figure>
+
+  <h2>Why</h2>
+  <p class="s">Agents now write the plans, specs and memos, and you have to stand behind every line.</p>
+  <p class="s">Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change.</p>
+  <p class="s">mrgn splits the document into statements and asks you about each one.</p>
+  <p class="s">The current sentence is sharp; the rest of the page fades back. Like this one.</p>
+
+  <h2>Three keys</h2>
+  <dl class="keys">
+    <dt>A</dt><dd>Approve</dd>
+    <dt>D</dt><dd>Decline, with a reason</dd>
+    <dt>E</dt><dd>Amend in place</dd>
+    <dt>C</dt><dd>Leave a note for what comes next</dd>
+  </dl>
+
+  <h2>Plain files out</h2>
+  <p class="s">Your verdicts go into the Markdown as <a href="https://criticmarkup.com">CriticMarkup</a>, next to a JSON ledger an agent can act on.</p>
+  <p class="s">Every verdict is saved the moment you make it. Stop halfway, run it again, and you are back on the same statement.</p>
+
+  <h2>For agents</h2>
+  <p class="s">An MCP server with an inline review UI, a CLI with exit codes, and a ready-made skill. A review queue you and your agents share.</p>
+  <div class="cmd"><span class="p">$ </span>claude mcp add mrgn -- npx -y @mrgn/cli mcp<button class="copy" data-copy="claude mcp add mrgn -- npx -y @mrgn/cli mcp">copy</button></div>
+
+  <footer>
+    <a href="https://github.com/AntShkliarov/mrgn">GitHub</a>
+    <a href="https://github.com/AntShkliarov/mrgn#readme">Docs</a>
+    <a href="https://www.npmjs.com/package/@mrgn/cli">npm</a>
+    <span>MIT license</span>
+  </footer>
+</main>
+<div class="hint"><kbd>J</kbd> <kbd>K</kbd> to move &nbsp;·&nbsp; <kbd>F</kbd> focus</div>
+
+<script>
+const ss = [...document.querySelectorAll('.s')];
+let cur = 0;
+function set(i, scroll) {
+  cur = Math.max(0, Math.min(ss.length - 1, i));
+  ss.forEach((s, j) => s.classList.toggle('cur', j === cur));
+  if (scroll) ss[cur].scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function nearest() {
+  if (scrollY < 40) return 0;
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) return ss.length - 1;
+  const mid = innerHeight * 0.45;
+  let best = 0, d = Infinity;
+  ss.forEach((s, j) => { const r = s.getBoundingClientRect(); const k = Math.abs(r.top + r.height / 2 - mid); if (k < d) { d = k; best = j; } });
+  return best;
+}
+let ticking = false;
+addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(() => { set(nearest()); ticking = false; }); } }, { passive: true });
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'j' || e.key === 'ArrowDown') { e.preventDefault(); set(cur + 1, true); }
+  else if (k === 'k' || e.key === 'ArrowUp') { e.preventDefault(); set(cur - 1, true); }
+  else if (k === 'f') document.body.classList.toggle('focus');
+});
+document.querySelectorAll('.copy').forEach(b => b.addEventListener('click', () => {
+  navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = 'copied'; setTimeout(() => b.textContent = 'copy', 1400); });
+}));
+set(nearest());
+</script>
+</body>
+</html>
