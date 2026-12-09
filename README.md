@@ -13,8 +13,9 @@
   <img alt="CriticMarkup" src="https://img.shields.io/badge/output-CriticMarkup-6f6f6a">
 </p>
 
-<p align="center"><b>Review long Markdown one statement at a time.</b><br>
-Approve, decline or amend every sentence an AI wrote, in a quiet, keyboard-only stream.<br>
+<p align="center"><b>Review with focus.</b><br>
+Your agent wrote forty pages. mrgn puts each statement in focus,<br>
+and you approve, decline or amend it with a single key.<br>
 Any agent can hand you a document and get your verdicts back as data.</p>
 
 <p align="center">
@@ -23,9 +24,9 @@ Any agent can hand you a document and get your verdicts back as data.</p>
 
 ## Why
 
-Agents write plans, specs and memos now, and you still have to stand behind every line. Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change. mrgn splits the document into statements and asks you about each one.
+Agents write plans, specs and memos now, and you still have to stand behind every line. When the document runs to forty pages, the usual review is to skim it, nod and ship. Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change. mrgn splits the document into statements and asks you about each one.
 
-You see one statement at a time. The current sentence is sharp and the rest of the page fades back, like focus mode in iA Writer. You answer with a key: <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. When you can't decide without more information, <kbd>S</kbd> marks a spike, a question an agent can research while you keep reading.
+Focus is the whole design. The current sentence is sharp and the rest of the page fades back, like focus mode in iA Writer, so your attention stays on one claim until you have decided. You answer with a key: <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. When you can't decide without more information, <kbd>S</kbd> marks a spike, a question an agent can research while you keep reading.
 
 Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), and a JSON ledger beside it tells an agent what to change. Agents reach mrgn through an MCP server (with an inline UI in Claude, ChatGPT, VS Code and Goose), a command line that reports the outcome in its exit code, or a skill.
 
@@ -221,7 +222,7 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 
 ### Join a review in progress
 
-Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Ask it to wait for your review of that file. A file has one open review at a time, and every agent and terminal joins that one:
+Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Ask it to wait for your review of that file. A file only ever has one open review, and every agent and terminal joins it:
 
 - `mrgn_open` on a file that is already open returns the same review and URL. In hosts with MCP Apps the inline view drives that same review.
 - `mrgn_result {path, wait_seconds}` and `mrgn status <file> --wait` wait until you finish, wherever the review was opened.
