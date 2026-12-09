@@ -14,8 +14,8 @@
 </p>
 
 <p align="center"><b>Review with focus.</b><br>
-Your agent wrote forty pages. mrgn shows them to you one statement at a time,<br>
-and you approve, decline or amend each sentence with a single key.<br>
+Your agent wrote forty pages. mrgn puts each statement in focus,<br>
+and you approve, decline or amend it with a single key.<br>
 Any agent can hand you a document and get your verdicts back as data.</p>
 
 <p align="center">
@@ -222,7 +222,7 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 
 ### Join a review in progress
 
-Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Ask it to wait for your review of that file. A file has one open review at a time, and every agent and terminal joins that one:
+Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Ask it to wait for your review of that file. A file only ever has one open review, and every agent and terminal joins it:
 
 - `mrgn_open` on a file that is already open returns the same review and URL. In hosts with MCP Apps the inline view drives that same review.
 - `mrgn_result {path, wait_seconds}` and `mrgn status <file> --wait` wait until you finish, wherever the review was opened.
