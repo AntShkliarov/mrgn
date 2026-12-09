@@ -200,7 +200,7 @@ function bar(): void {
       ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : queue ? "Finished. Opening the next document…" : "Finished. You can close this tab"}</span>`
       : s.pending === 0 && s.total
         ? `<span class="acc">All reviewed. ⇧Enter to finish</span>`
-        : `<span>? keys</span>`,
+        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>?</b> all keys</span>`,
   ];
   barEl.innerHTML = parts.filter(Boolean).join("");
 }
