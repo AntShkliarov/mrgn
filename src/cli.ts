@@ -7,6 +7,7 @@ import { segment } from "./core/segment.js";
 import { ReviewHttp, openBrowser } from "./http.js";
 import { enqueue, dequeue, clearQueue, readQueue, setItem, nextQueued, pendingCount, queueFile } from "./core/queue.js";
 import type { AgentResult } from "./core/session.js";
+import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 
 const HELP = `${APP_NAME} ${APP_VERSION}: review a Markdown document statement by statement.
 
@@ -27,6 +28,15 @@ Queue (shared by you and your agents, stored in ~/.mrgn/queue.json)
   ${APP_NAME} queue [--watch]            Review every queued document in turn;
                                        --watch keeps waiting for new ones
 
+Spikes (statements that need research before a verdict)
+  ${APP_NAME} spikes [file.md] [--status open|claimed|answered] [--json]
+                                       Open spikes in one file or in every reviewed document;
+                                       also kept in ~/.mrgn/spikes.json
+  ${APP_NAME} spike brief <key>          A self-contained research brief for a sub-agent
+  ${APP_NAME} spike claim <key> --by <name>
+  ${APP_NAME} spike findings <key> --by <name> --text "what you found"   (--text - reads stdin)
+                                       The document goes back into the review queue
+
 Review options
   --narratives <file.json>   Statement id -> narrative tag ({"s1abc": "market is saturated"})
   --no-open                  Do not open a browser; print the URL only
@@ -44,7 +54,8 @@ Exit codes
   0  every statement approved
   1  at least one statement declined or amended
   2  review not finished (statements still pending)
-  3  error`;
+  3  error
+  4  open spikes: research needed before the remaining verdicts`;
 
 function arg(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -206,6 +217,55 @@ async function runQueue(args: string[]): Promise<number> {
   return current && !current.s.finished ? 2 : codes.includes(2) ? 2 : codes.includes(1) ? 1 : 0;
 }
 
+function findingsText(args: string[]): string {
+  const t = arg(args, "--text");
+  if (t === undefined) throw new Error('Missing --text. Use --text "..." or --text - to read stdin.');
+  return t === "-" ? readFileSync(0, "utf8") : t;
+}
+
+const STATUSES = ["open", "claimed", "answered"] as const;
+
+function spikesCmd(args: string[]): number {
+  const file = args[0] && !args[0].startsWith("--") ? args[0] : undefined;
+  const st = arg(args, "--status") as (typeof STATUSES)[number] | undefined;
+  if (st && !STATUSES.includes(st)) throw new Error(`--status must be one of ${STATUSES.join(", ")}`);
+  const spikes = listSpikes(file, st);
+  if (args.includes("--json")) return print(spikes), 0;
+  if (!spikes.length) return process.stdout.write("No open spikes.\n"), 0;
+  let last = "";
+  for (const sp of spikes) {
+    if (sp.file !== last) process.stdout.write(`${(last = sp.file)}\n`);
+    const who = sp.status === "claimed" ? ` by ${sp.claim?.by}` : sp.status === "answered" ? ` by ${sp.findings?.by}` : "";
+    process.stdout.write(`  ${sp.key}  ${(sp.status + who).padEnd(22)} line ${sp.line}: ${sp.text}\n  ${" ".repeat(sp.key.length)}  ? ${sp.question || "(no question)"}\n`);
+  }
+  return 0;
+}
+
+function spikeCmd(args: string[]): number {
+  const [sub, key] = args;
+  const usage = 'Usage: mrgn spike <show|claim|findings> <key> [--by name] [--text "..."]';
+  if (!sub || !key) throw new Error(usage);
+  const by = arg(args, "--by") ?? "cli";
+  switch (sub) {
+    case "show":
+    case "brief":
+      if (args.includes("--json")) print(findSpike(key));
+      else process.stdout.write(brief(findSpike(key)) + "\n");
+      return 0;
+    case "claim":
+      print(claimSpike(key, by, args.includes("--force")));
+      return 0;
+    case "findings": {
+      const r = attachFindings({ key }, findingsText(args), by);
+      process.stderr.write(`${APP_NAME}: findings attached to ${key}; ${r.queued.path} is back in the review queue\n`);
+      print(r);
+      return 0;
+    }
+    default:
+      throw new Error(usage);
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
@@ -234,6 +294,20 @@ async function main(argv: string[]): Promise<number> {
     case "segment": {
       const seg = segment(readFileSync(resolve(needFile(rest[0])), "utf8"));
       print(seg.statements.map((s) => ({ id: s.id, line: s.line, headingPath: s.headingPath, text: s.text })));
+      return 0;
+    }
+    case "spikes":
+      return spikesCmd(rest);
+    case "spike":
+      return spikeCmd(rest);
+    case "findings": {
+      // Older form: mrgn findings <file.md> <id> --text "..."
+      const file = needFile(rest[0]);
+      const id = rest[1];
+      if (!id || id.startsWith("--")) throw new Error('Usage: mrgn spike findings <key> --text "..."');
+      const r = attachFindings({ file, id }, findingsText(rest), arg(rest, "--by") ?? "cli");
+      process.stderr.write(`${APP_NAME}: findings attached; ${r.queued.path} is back in the review queue\n`);
+      print(r);
       return 0;
     }
     case "status": {

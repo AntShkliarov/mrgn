@@ -36,13 +36,17 @@ const DOC_COMMENT = /^\{>>mrgn review: [\s\S]*?<<\}\n\n/;
 /** A note on prose highlights the sentence: {==text==}{>>note<<}. Notes on code and rows live in the ledger only. */
 function withNote(st: Statement, d: Decision | undefined, note?: string): string {
   const out = renderOne(st, d);
-  if (!note?.trim() || st.block === "code" || st.block === "row") return out;
-  const c = `{>>${safe(note.trim())}<<}`;
-  return out === st.raw ? `{==${st.raw}==}${c}` : out + c;
+  if (st.block === "code" || st.block === "row") return out;
+  const parts: string[] = [];
+  // A spike highlights the sentence with what to find out: {==text==}{>>spike: question<<}
+  if (d?.verdict === "spike") parts.push(`{>>spike: ${safe(d.reason?.trim() || "needs research")}<<}`);
+  if (note?.trim()) parts.push(`{>>${safe(note.trim())}<<}`);
+  if (!parts.length) return out;
+  return out === st.raw ? `{==${st.raw}==}${parts.join("")}` : out + parts.join("");
 }
 
 function renderOne(st: Statement, d: Decision | undefined): string {
-  if (!d || d.verdict === "approved" || d.verdict === "pending") return st.raw;
+  if (!d || d.verdict === "approved" || d.verdict === "pending" || d.verdict === "spike") return st.raw;
   if (d.verdict === "amended" && d.amendment === undefined) return st.raw;
   if (st.block === "row") return renderRow(st.raw, d);
   if (st.block === "code") {

@@ -13,6 +13,7 @@ import {
   type Verdict,
   type Summary,
   type Outcome,
+  type Findings,
   summarize,
   outcomeOf,
   exitCodeOf,
@@ -40,6 +41,7 @@ export interface UiStatement {
   amendment?: string;
   reason?: string;
   comment?: string;
+  findings?: Findings;
 }
 
 export interface UiState {
@@ -49,6 +51,7 @@ export interface UiState {
   finished: boolean;
   cursor?: string;
   comment?: string;
+  spikes: (Spike & { brief: string })[];
   pieces: Piece[];
   statements: UiStatement[];
   summary: Summary;
@@ -68,6 +71,8 @@ export interface AgentResult {
   comment?: string;
   /** Every statement the person left a note on, whatever its verdict. */
   notes: LedgerEntry[];
+  /** Open spikes: reason is what to find out, findings what has been found so far. */
+  spikes: Spike[];
   next: string;
 }
 
@@ -75,6 +80,24 @@ function atomicWrite(path: string, data: string): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, data);
   renameSync(tmp, path);
+}
+
+/** ~/.mrgn/spikes.json: every open spike on this machine, readable without mrgn. */
+export function spikeStorePath(): string {
+  return join(homeDir(), "spikes.json");
+}
+
+function writeSpikeStore(file: string, spikes: Spike[]): void {
+  const path = spikeStorePath();
+  let all: Spike[] = [];
+  try {
+    all = JSON.parse(readFileSync(path, "utf8")).spikes ?? [];
+  } catch {
+    /* first write */
+  }
+  if (!spikes.length && !all.some((x) => x.file === file)) return;
+  all = all.filter((x) => x.file !== file).concat(spikes);
+  atomicWrite(path, JSON.stringify({ updatedAt: new Date().toISOString(), spikes: all }, null, 2) + "\n");
 }
 
 /** Every ledger is mirrored to ~/.mrgn/cache, so a review survives a deleted or moved sidecar. */
@@ -100,6 +123,8 @@ export class ReviewSession {
   readonly seg: Segmented;
   private decisions: Record<string, Decision> = {};
   private comments: Record<string, string> = {};
+  private findings: Record<string, Findings> = {};
+  private claims: Record<string, { by: string; at: string }> = {};
   docComment?: string;
   private narratives: Narratives = {};
   private createdAt?: string;
@@ -133,6 +158,8 @@ export class ReviewSession {
         if (e.verdict !== "pending") s.decisions[e.id] = { verdict: e.verdict, amendment: e.amendment, reason: e.reason, decidedAt: e.decidedAt };
         if (e.narrative) s.narratives[e.id] = e.narrative;
         if (e.comment) s.comments[e.id] = e.comment;
+        if (e.findings) s.findings[e.id] = e.findings;
+        if (e.claim) s.claims[e.id] = e.claim;
       }
     }
     if (opts.narratives) Object.assign(s.narratives, opts.narratives);
@@ -173,6 +200,26 @@ export class ReviewSession {
     this.finished = false;
     this.saveLedger();
     this.listeners.forEach((f) => f(this));
+  }
+
+  /** Research for a spike, from an agent or a person. The spike stays open until the person decides. */
+  addFindings(id: string, text: string, by = "agent"): void {
+    if (!this.seg.statements.some((s) => s.id === id)) throw new Error(`Unknown statement id: ${id}`);
+    if (this.verdictOf(id) !== "spike") throw new Error(`Statement ${id} is not a spike`);
+    if (!text.trim()) throw new Error("Findings need some text.");
+    this.findings[id] = { text: text.trim(), by, at: new Date().toISOString() };
+    delete this.claims[id];
+    this.saveLedger();
+    this.listeners.forEach((f) => f(this));
+  }
+
+  /** Mark a spike as being researched, so parallel agents do not duplicate work. */
+  claim(id: string, by: string, force = false): void {
+    if (this.verdictOf(id) !== "spike") throw new Error(`Statement ${id} is not a spike`);
+    const c = this.claims[id];
+    if (c && c.by !== by && !force) throw new Error(`Spike already claimed by ${c.by} at ${c.at}. Pass force to take it over.`);
+    this.claims[id] = { by, at: new Date().toISOString() };
+    this.saveLedger();
   }
 
   /** A note on a statement; empty text removes it. */
@@ -216,6 +263,8 @@ export class ReviewSession {
         reason: d?.reason,
         decidedAt: d?.decidedAt,
         comment: this.comments[s.id],
+        findings: this.findings[s.id],
+        claim: this.verdictOf(s.id) === "spike" ? this.claims[s.id] : undefined,
       };
     });
     const summary = summarize(statements);
@@ -231,15 +280,34 @@ export class ReviewSession {
     };
   }
 
+  /**
+   * Agents attach findings and claims from other processes (a sub-agent running the CLI while
+   * the person has the review open). Pick those up from the sidecar so they show in the UI and
+   * the next save does not overwrite them.
+   */
+  private syncExternal(): void {
+    const disk = readLedger(this.ledgerPath);
+    for (const e of disk?.statements ?? []) {
+      if (this.verdictOf(e.id) !== "spike") continue;
+      const f = this.findings[e.id];
+      if (e.findings && (!f || e.findings.at > f.at)) this.findings[e.id] = e.findings;
+      const c = this.claims[e.id];
+      const answered = this.findings[e.id]?.at;
+      if (e.claim && (!c || e.claim.at > c.at) && !(answered && answered >= e.claim.at)) this.claims[e.id] = e.claim;
+    }
+  }
+
   saveLedger(): void {
+    this.syncExternal();
     const l = this.ledger();
     this.createdAt = l.createdAt;
     const json = JSON.stringify(l, null, 2) + "\n";
     atomicWrite(this.ledgerPath, json);
     try {
       atomicWrite(cachePathFor(this.path), json);
+      writeSpikeStore(this.path, spikesOf(l, this.path));
     } catch {
-      /* the sidecar is the source of truth; the cache is a backup */
+      /* the sidecar is the source of truth; the cache and spike store are copies */
     }
   }
 
@@ -276,6 +344,7 @@ export class ReviewSession {
   }
 
   uiState(): UiState {
+    this.syncExternal();
     return {
       sessionId: this.id,
       file: basename(this.path),
@@ -297,15 +366,84 @@ export class ReviewSession {
           amendment: d?.amendment,
           reason: d?.reason,
           comment: this.comments[s.id],
+          findings: this.findings[s.id],
         };
       }),
       summary: this.summary(),
+      spikes: spikesOf(this.ledger(), this.path).map((sp) => ({ ...sp, brief: brief(sp) })),
     };
   }
 
   result(): AgentResult {
     return resultFromLedger(this.ledger(), this.path, this.ledgerPath);
   }
+}
+
+/** A spike is self-contained: a fresh agent can research it without reading the document. */
+export interface Spike {
+  /** Short key that names the spike on its own: use it with claim and findings. */
+  key: string;
+  status: "open" | "claimed" | "answered";
+  file: string;
+  id: string;
+  line: number;
+  headingPath: string[];
+  text: string;
+  question: string;
+  /** The statements just before and after, for context. */
+  context: { before?: string; after?: string };
+  claim?: { by: string; at: string };
+  findings?: Findings;
+}
+
+export function spikeKey(file: string, id: string): string {
+  return "k" + createHash("sha256").update(`${file}#${id}`).digest("hex").slice(0, 7);
+}
+
+export function spikesOf(l: Ledger, file = l.path ?? l.file): Spike[] {
+  return l.statements.flatMap((s, i) =>
+    s.verdict !== "spike"
+      ? []
+      : [
+          {
+            key: spikeKey(file, s.id),
+            status: s.findings && (!s.claim || s.findings.at >= s.claim.at) ? "answered" : s.claim ? "claimed" : "open",
+            file,
+            id: s.id,
+            line: s.line,
+            headingPath: s.headingPath,
+            text: s.text,
+            question: s.reason ?? "",
+            context: { before: l.statements[i - 1]?.text, after: l.statements[i + 1]?.text },
+            claim: s.claim,
+            findings: s.findings,
+          } satisfies Spike,
+        ],
+  );
+}
+
+/** A self-contained task for a research sub-agent. */
+export function brief(sp: Spike): string {
+  return [
+    `Research task (mrgn spike ${sp.key})`,
+    ``,
+    `A person reviewing ${sp.file} could not approve or decline this statement without more information.`,
+    ``,
+    `Section: ${sp.headingPath.join(" > ") || "(top of document)"}`,
+    sp.context.before ? `Before: ${sp.context.before}` : "",
+    `Statement: ${sp.text}`,
+    sp.context.after ? `After: ${sp.context.after}` : "",
+    ``,
+    `What to find out: ${sp.question || "Is this statement true and well supported?"}`,
+    ``,
+    `Do not edit the document and do not decide for the person. Research the question, then report:`,
+    `  mrgn spike claim ${sp.key} --by <your-name>          (first, so nobody duplicates the work)`,
+    `  mrgn spike findings ${sp.key} --by <your-name> --text "<findings>"`,
+    `or the MCP tools mrgn_spike_claim and mrgn_spike_findings with key "${sp.key}".`,
+    `Findings: a direct answer first, then the evidence with sources (links, file paths, numbers), then confidence (high, medium, low). Under 200 words.`,
+  ]
+    .filter((l, i, a) => l !== "" || a[i - 1] !== "")
+    .join("\n");
 }
 
 export function resultFromLedger(l: Ledger, path: string, ledgerPath: string): AgentResult {
@@ -319,8 +457,10 @@ export function resultFromLedger(l: Ledger, path: string, ledgerPath: string): A
       ? "Every statement was approved. Nothing to change."
       : outcome === "changes_requested"
         ? "Apply the changes: drop declined statements, use the amendment text for amended ones, and treat each reason as an instruction for any rewrite. The file already carries these as CriticMarkup; run finalize for clean Markdown."
-        : `The review is not finished: ${pending.length} statement(s) still pending. Ask the person to finish, or act only on the decided ones.`) + pivot;
-  return { file: path, ledger: ledgerPath, status: l.status, outcome, exitCode: exitCodeOf(outcome), summary: l.summary, comment: l.comment, changes, notes, pending, next };
+        : outcome === "research_needed"
+          ? `${l.summary.spike} statement(s) need research before the person can decide (see spikes). Research each question and attach what you find with spike findings; the document then goes back into the person's review queue. Apply any declined or amended statements as usual.`
+          : `The review is not finished: ${pending.length} statement(s) still pending. Ask the person to finish, or act only on the decided ones.`) + pivot;
+  return { file: path, ledger: ledgerPath, status: l.status, outcome, exitCode: exitCodeOf(outcome), summary: l.summary, comment: l.comment, changes, notes, spikes: spikesOf(l), pending, next };
 }
 
 /** Read the result of a past review from its ledger, without opening a session. */

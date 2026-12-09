@@ -27,6 +27,7 @@ Agents now write the plans, specs and memos, and you have to stand behind every 
 
 - **One statement at a time.** The current sentence is sharp; the rest of the page fades back, like iA Writer's focus mode.
 - **Three keys.** <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. No mouse, no sidebars.
+- **A fourth for "I don't know yet".** <kbd>S</kbd> marks a spike: a question to research before you can decide. Send it to an agent, get the findings back next to the sentence.
 - **Plain files out.** Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), plus a JSON ledger an agent can act on.
 - **Any agent can call it.** MCP server (with an inline UI in Claude, ChatGPT, VS Code and Goose), a CLI with exit codes, and a ready-made skill.
 
@@ -53,6 +54,8 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>R</kbd> | Add or change the reason |
 | <kbd>C</kbd> | Comment on the statement: a note to pivot on after the review, whatever the verdict |
 | <kbd>Shift</kbd>+<kbd>C</kbd> | Overall comment on the document |
+| <kbd>S</kbd> | Spike: you can't decide without research. Type what needs finding out |
+| <kbd>Shift</kbd>+<kbd>S</kbd> | Spikes view: send spikes to agents, read findings, decide |
 | <kbd>X</kbd> | Back to pending |
 | <kbd>U</kbd> | Undo |
 | <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
@@ -72,6 +75,34 @@ You can also click any statement to jump to it.
 **Comments.** A verdict says *what* to keep; a comment says *where to go next*. Press <kbd>C</kbd> on any statement to leave a note (shown as ✎), approved or not: "check this date with legal", "this is the strongest point, lead with it". When you finish, mrgn asks for an overall comment on the document. The agent reads the overall comment and the notes before anything else.
 
 <p align="center"><img src="docs/media/overall.png" alt="The overall comment prompt shown when finishing a review" width="720"></p>
+
+**Spikes.** Some statements you can neither approve nor decline: "is 40% real?", "did legal sign off on this?". Press <kbd>S</kbd> and type the question. The statement stays open, marked `?`, and the review ends with exit code `4` so no agent mistakes it for approved.
+
+<p align="center"><img src="docs/media/spikes.gif" alt="Marking two spikes with S, opening the spikes view with Shift+S, sending one to an agent, findings arriving, and amending the statement with them" width="880"></p>
+
+<kbd>Shift</kbd>+<kbd>S</kbd> opens every spike in the document as a list:
+
+| Key | Does |
+|---|---|
+| <kbd>↑</kbd> <kbd>↓</kbd> | Choose a spike |
+| <kbd>Enter</kbd> | Go to the statement |
+| <kbd>P</kbd> | Send it to an agent. Inside an MCP Apps host the research brief goes into the chat; in a browser tab it is copied, ready to paste into any agent |
+| <kbd>A</kbd> <kbd>D</kbd> <kbd>E</kbd> | Decide now, with the findings in front of you |
+| <kbd>X</kbd> | Drop the spike (back to pending) |
+
+Each spike is self-contained: the sentence, the ones around it, the section, your question, and a short key such as `k735ef63`. An agent claims it, researches, and attaches findings. The findings appear in the open review within seconds (and the document goes back into your [queue](#the-review-queue)), so you can decide with the evidence next to the sentence.
+
+<p align="center"><img src="docs/media/spikes.png" alt="The spikes view: one spike with findings from researcher-1, one being researched by researcher-2, one open" width="720"></p>
+
+```sh
+mrgn spikes                         # every open spike on this machine
+mrgn spikes plan.md --status open --json
+mrgn spike brief k735ef63           # a ready-to-send research task
+mrgn spike claim k735ef63 --by researcher-1
+mrgn spike findings k735ef63 --by researcher-1 --text "214 of 610 requests (35%) ..."
+```
+
+All open spikes are also kept in `~/.mrgn/spikes.json`, readable without mrgn. Spikes have no priorities, owners or due dates on purpose: they are questions, not tickets.
 
 **Light and dark.** mrgn follows your system theme.
 
@@ -152,6 +183,8 @@ Claude Desktop, Cursor, VS Code and other MCP hosts:
 | `mrgn_segment` | The list of statements with ids, so an agent can tag narratives first |
 | `mrgn_finalize` | Apply all marks and write clean Markdown |
 | `mrgn_queue_add` / `mrgn_queue_list` | Queue documents for later, check their status |
+| `mrgn_spikes` | Spikes to research, across one file or all of them; `brief: true` adds a research task per spike for a sub-agent |
+| `mrgn_spike_claim` / `mrgn_spike_findings` | Claim a spike so parallel agents don't duplicate it; attach what you found |
 
 When you finish a review inside the chat, mrgn posts a message to the conversation so the agent picks up your verdicts.
 
@@ -165,8 +198,9 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 | `1` | At least one declined or amended |
 | `2` | Not finished: statements still pending |
 | `3` | Error |
+| `4` | Spikes open: research needed before the person can decide |
 
-`mrgn status <file>` prints the last result with the same codes. `mrgn segment <file>` prints the statements.
+`mrgn status <file>` prints the last result with the same codes. `mrgn segment <file>` prints the statements. `mrgn spikes` and `mrgn spike` work with spikes (see [Spikes](#reviewing)).
 
 ### Skill
 
@@ -191,7 +225,7 @@ Long documents argue a few things over and over. An agent can tag each statement
   "status": "finished",
   "outcome": "changes_requested",
   "exitCode": 1,
-  "summary": { "total": 16, "approved": 12, "declined": 2, "amended": 2, "pending": 0 },
+  "summary": { "total": 16, "approved": 12, "declined": 2, "amended": 2, "spike": 0, "pending": 0 },
   "comment": "Solid plan. Add a rollback section and move GA by a week if beta slips.",
   "changes": [
     {
@@ -207,6 +241,7 @@ Long documents argue a few things over and over. An agent can tag each statement
     { "id": "s1c0f9ab", "line": 3, "text": "Atlas 2.0 ships on March 3.", "verdict": "approved",
       "comment": "Confirm the date with the release team" }
   ],
+  "spikes": [],
   "pending": [],
   "next": "Apply the changes: ... Read the overall comment and the notes first: they say where to take the document next."
 }

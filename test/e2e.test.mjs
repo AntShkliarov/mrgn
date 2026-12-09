@@ -150,7 +150,55 @@ test("MCP: tools, UI resource, open, inline decisions, result, queue", async () 
     assert.equal(q.structuredContent.items[0].by, "test-agent");
     const ql = await client.callTool({ name: "mrgn_queue_list", arguments: {} });
     assert.equal(ql.structuredContent.items.length, 1);
+
+    // Spikes: mark one inline, list it with a brief, claim it and answer it.
+    writeFileSync(f, "## Plan\n\nWe ship Monday. Nobody will object.\n");
+    const o2 = await client.callTool({ name: "mrgn_open", arguments: { path: f, open_browser: false, fresh: true } });
+    const sid2 = o2.structuredContent.sessionId;
+    await client.callTool({ name: "mrgn_ui_decide", arguments: { session_id: sid2, ids: [ids[1]], verdict: "spike", reason: "Who might object?" } });
+    const sl = await client.callTool({ name: "mrgn_spikes", arguments: { path: f, brief: true } });
+    const sp = sl.structuredContent.spikes[0];
+    assert.equal(sp.question, "Who might object?");
+    assert.match(sp.brief, /mrgn_spike_findings/);
+    const cl = await client.callTool({ name: "mrgn_spike_claim", arguments: { key: sp.key, by: "sub-2" } });
+    assert.equal(cl.structuredContent.status, "claimed");
+    await client.callTool({ name: "mrgn_spike_findings", arguments: { key: sp.key, findings: "Legal may object.", by: "sub-2" } });
+    const st2 = await client.callTool({ name: "mrgn_ui_state", arguments: { session_id: sid2 } });
+    assert.equal(st2.structuredContent.spikes[0].findings.text, "Legal may object.", "the open session shows the findings");
   } finally {
     await client.close();
   }
+});
+
+test("spikes over the CLI: S in review exits 4; a sub-agent claims and answers from another process; the open review sees it", async () => {
+  const home = tmp();
+  const env = { MRGN_HOME: home };
+  const f = join(home, "doc.md");
+  writeFileSync(f, "# T\n\nAlpha is true. Beta grew 40%. Gamma is vague.\n");
+  const { url, done } = run([f, "--no-open"], env);
+  const base = (await url).replace("/s/", "/api/s/");
+  const st = await api(base, "/state");
+  const [a, b, c] = st.statements.map((s) => s.id);
+  await api(base, "/decide", { ids: [a, c], verdict: "approved" });
+  await api(base, "/decide", { ids: [b], verdict: "spike", reason: "Source?" });
+
+  const list = run(["spikes", "--status", "open", "--json"], env);
+  const spikes = JSON.parse((await list.done).out);
+  assert.equal(spikes.length, 1);
+  const key = spikes[0].key;
+  assert.match((await run(["spike", "brief", key], env).done).out, /What to find out: Source\?/);
+  assert.equal((await run(["spike", "claim", key, "--by", "sub-1"], env).done).code, 0);
+  const fin = await run(["spike", "findings", key, "--by", "sub-1", "--text", "Annual report: 38%."], env).done;
+  assert.equal(fin.code, 0, fin.err);
+
+  const live = await api(base, "/state");
+  assert.equal(live.spikes[0].status, "answered", "the open review picks up findings from another process");
+  assert.equal(live.spikes[0].findings.text, "Annual report: 38%.");
+  await api(base, "/comment", { id: a, text: "fine" });
+  assert.match(readFileSync(join(home, "doc.mrgn.json"), "utf8"), /Annual report/, "a later save keeps the findings");
+
+  await api(base, "/finish", {});
+  const r = await done;
+  assert.equal(r.code, 4, r.err);
+  assert.equal(JSON.parse(r.out).outcome, "research_needed");
 });

@@ -182,3 +182,50 @@ test("comments: statement notes and an overall comment reach the file, the ledge
   s.comment(launch, "");
   assert.equal(s.result().notes.length, 2);
 });
+
+test("spikes: an unresolved verdict with a question, exit code 4, listed, claimed, answered and re-queued", async () => {
+  const { listSpikes, claimSpike, attachFindings, findSpike } = await import("../dist/core/spikes.js");
+  const { readQueue } = await import("../dist/core/queue.js");
+  const { spikeStorePath } = await import("../dist/core/session.js");
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  const src = "# Market\n\nWe launch in March. The market grows 40% a year. Churn is low.\n";
+  writeFileSync(f, src);
+  const s = ReviewSession.open(f);
+  const [launch, growth, churn] = s.statements.map((x) => x.id);
+  s.decide([launch, churn], "approved");
+  s.decide([growth], "spike", undefined, "Source for 40%?");
+  const r = s.finish();
+  assert.equal(r.outcome, "research_needed");
+  assert.equal(r.exitCode, 4);
+  assert.equal(r.summary.spike, 1);
+  assert.equal(r.spikes.length, 1);
+  const marked = readFileSync(f, "utf8");
+  assert.equal(marked, "# Market\n\nWe launch in March. {==The market grows 40% a year.==}{>>spike: Source for 40%?<<} Churn is low.\n");
+  assert.equal(rejectAll(marked), src);
+
+  const [sp] = listSpikes(f);
+  assert.equal(sp.status, "open");
+  assert.equal(sp.question, "Source for 40%?");
+  assert.equal(sp.context.before, "We launch in March.");
+  assert.ok(listSpikes(undefined, "open").some((x) => x.key === sp.key), "found machine-wide through the cache");
+  assert.ok(JSON.parse(readFileSync(spikeStorePath(), "utf8")).spikes.some((x) => x.key === sp.key), "spikes.json lists it");
+
+  assert.equal(claimSpike(sp.key, "agent-a").status, "claimed");
+  assert.throws(() => claimSpike(sp.key, "agent-b"), /already claimed/);
+  assert.equal(claimSpike(sp.key, "agent-b", true).claim.by, "agent-b");
+
+  const { spike, queued } = attachFindings({ key: sp.key }, "Gartner 2025 says 38%. Medium confidence.", "agent-b");
+  assert.equal(spike.status, "answered");
+  assert.equal(spike.findings.text, "Gartner 2025 says 38%. Medium confidence.");
+  assert.equal(queued.path, f);
+  assert.ok(readQueue().some((i) => i.path === f && i.status === "queued"), "document is back in the queue");
+  assert.equal(findSpike(sp.key).status, "answered");
+
+  const again = ReviewSession.open(f);
+  assert.equal(again.uiState().spikes[0].findings.by, "agent-b");
+  assert.throws(() => again.addFindings(launch, "x"), /not a spike/);
+  again.decide([growth], "amended", "The market grows about 38% a year.");
+  assert.equal(again.finish().outcome, "changes_requested");
+  assert.equal(listSpikes(f).length, 0, "a decided spike leaves the list");
+});
