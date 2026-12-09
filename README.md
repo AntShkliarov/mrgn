@@ -1,145 +1,226 @@
-# mrgn
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.png">
+    <img src="docs/media/logo-light.png" alt="mrgn" width="560">
+  </picture>
+</p>
 
-Review a long Markdown document one statement at a time. mrgn splits the prose into sentences and walks you through them in a quiet, iA Writer-style stream: the current statement is sharp, everything else is dimmed, and three keys decide: **A** approve, **D** decline, **E** amend.
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1f8ec9"></a>
+  <img alt="Node 20+" src="https://img.shields.io/badge/node-%E2%89%A520-1d1d1b">
+  <img alt="MCP server" src="https://img.shields.io/badge/MCP-server-1d1d1b">
+  <img alt="MCP Apps UI" src="https://img.shields.io/badge/MCP%20Apps-inline%20UI-1f8ec9">
+  <img alt="CriticMarkup" src="https://img.shields.io/badge/output-CriticMarkup-6f6f6a">
+</p>
 
-It is built for documents written by AI agents. Any agent can hand you a document through an MCP tool, the CLI or a skill, wait for your verdicts, and get them back as structured data.
+<p align="center"><b>Review long Markdown one statement at a time.</b><br>
+Approve, decline or amend every sentence an AI wrote, in a quiet, keyboard-only stream.<br>
+Any agent can hand you a document and get your verdicts back as data.</p>
 
-## Install
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Reviewing a launch plan in mrgn: approving, amending and declining statements with the keyboard" width="880">
+</p>
 
-The repo is private, so install from a clone (Node 20+). `dist/` is committed; no build step.
+## Why
+
+Agents now write the plans, specs and memos, and you have to stand behind every line. Comment tools make you select text and type feedback. Diff tools assume someone already proposed a change. mrgn does something simpler: it splits the document into statements and asks you about each one.
+
+- **One statement at a time.** The current sentence is sharp; the rest of the page fades back, like iA Writer's focus mode.
+- **Three keys.** <kbd>A</kbd> approve, <kbd>D</kbd> decline, <kbd>E</kbd> amend. No mouse, no sidebars.
+- **Plain files out.** Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), plus a JSON ledger an agent can act on.
+- **Any agent can call it.** MCP server (with an inline UI in Claude, ChatGPT, VS Code and Goose), a CLI with exit codes, and a ready-made skill.
+
+## Quick start
+
+You need [Node.js 20](https://nodejs.org) or newer.
 
 ```sh
-git clone git@github.com:AntShkliarov/mrgn.git ~/tools/mrgn
-cd ~/tools/mrgn && npm install --omit=dev && npm link
-mrgn --help
+git clone https://github.com/AntShkliarov/mrgn.git ~/dev/mrgn
+cd ~/dev/mrgn && npm install --omit=dev && npm link
+
+mrgn examples/launch-plan.md
 ```
 
-Update with `git pull` in that folder.
+A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. To update later: `git pull` in the same folder.
 
-## Review a document
+## Reviewing
 
-```sh
-mrgn notes.md
-```
+<p align="center"><img src="docs/media/review-light.png" alt="The review stream: the current statement in focus, an amended sentence in blue, a declined one struck through" width="880"></p>
 
-A browser tab opens with the review stream. When you finish (Shift+Enter), mrgn writes:
-
-- `notes.md` with your verdicts as [CriticMarkup](https://criticmarkup.com): `{--declined text--}{>>reason<<}`, `{~~old~>new~~}{>>reason<<}`. Approved and pending statements are untouched.
-- `notes.mrgn.json`, the ledger: per statement its id, line, heading path, text, narrative, verdict, amendment, reason and time.
-
-Every verdict is saved the moment you make it, to `notes.mrgn.json` and to a backup in `~/.mrgn/cache/`. If you close the tab or stop mrgn halfway, open the same file again and you are back where you left off: same verdicts, same statement selected. The `.md` file itself is only changed when you finish. Open it again after finishing and mrgn restores your verdicts too. `--fresh` starts over. Sentences you have since edited come back as pending; unchanged ones keep their verdict.
-
-`mrgn finalize notes.md` accepts every mark and leaves clean Markdown (`--out clean.md` to keep the marked copy).
-
-### Keys
-
-| Key | Action |
+| Key | Does |
 |---|---|
-| A | approve |
-| D | decline, then type an optional reason (Enter) or skip it (Esc) |
-| E | amend: rewrite in place, Enter saves, Shift+Enter for a new line (in a code block: Enter is a new line, Cmd/Ctrl+Enter saves) |
-| R | add or edit the reason |
-| X | back to pending |
-| U | undo |
-| J / K, arrows | next / previous |
-| N | next pending |
-| Shift+A, Shift+D | approve or decline every pending statement in the same narrative |
-| G | narratives overview |
-| F | focus dimming on or off |
-| Shift+Enter | finish |
-| ? | help |
+| <kbd>A</kbd> | Approve and move to the next statement |
+| <kbd>D</kbd> | Decline. Type a reason and press Enter, or Esc to skip the reason |
+| <kbd>E</kbd> | Amend: rewrite the statement in place. Enter saves; in a code block, <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> |
+| <kbd>R</kbd> | Add or change the reason |
+| <kbd>X</kbd> | Back to pending |
+| <kbd>U</kbd> | Undo |
+| <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
+| <kbd>N</kbd> | Next pending statement |
+| <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see below) |
+| <kbd>G</kbd> | Narratives overview |
+| <kbd>F</kbd> | Focus dimming on or off |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Finish the review |
+| <kbd>?</kbd> | All keys |
 
-## Queue
+You can also click any statement to jump to it.
 
-You and your agents share one queue (`~/.mrgn/queue.json`, or `$MRGN_HOME`).
+**What counts as a statement.** Each sentence of prose, in paragraphs, lists and quotes. Each row of a table, shown as a real table. Each code block, as one item. Headings, HTML and front matter stay on the page as context.
+
+<p align="center"><img src="docs/media/table.png" alt="A table row amended from Feb 17 to Feb 24 with a reason, and a declined code block" width="880"></p>
+
+**Light and dark.** mrgn follows your system theme.
+
+<p align="center"><img src="docs/media/review-dark.png" alt="The review stream in dark mode" width="880"></p>
+
+## What you get
+
+When you finish, mrgn writes two things next to your document.
+
+**1. The document, with your verdicts marked in place**
+
+````markdown
+Atlas 2.0 ships on March 3. The release focuses on offline sync, which customers have requested more than any other feature. {~~Every paying team gets the update automatically.~>Every paying team can opt in from the admin console.~~}{>>Auto-update is not decided yet<<}
+
+Competitors have not shipped offline support yet. Our churn interviews point to sync failures as the main reason teams leave. {--Fixing sync will cut churn in half within one quarter.--}{>>We have no data for this<<}
+
+| Early access | Teams on annual plans | {~~Feb 17~>Feb 24~~}{>>Beta needs three weeks<<} |
+
+{--
+```sh
+atlas deploy --channel beta --percent 5
+```
+--}{>>Start at 1%, not 5%<<}
+````
+
+Approved and pending statements are left as they are. Editors with CriticMarkup support (MultiMarkdown, Marked, Obsidian plugins such as Commentator) show these marks; everywhere else they read as plain text. When you are done:
 
 ```sh
-mrgn queue add spec.md plan.md --note "before Friday"     # agents: --by <name>
+mrgn finalize launch-plan.md          # apply every mark, write clean Markdown
+mrgn finalize launch-plan.md --out launch-plan.clean.md
+```
+
+**2. A ledger, `launch-plan.mrgn.json`**, with every statement's id, line, heading path, text, verdict, amendment, reason and time. This is what agents read.
+
+**Nothing is lost.** Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
+
+## The review queue
+
+Collect documents now, review them later in one sitting. You and your agents share the same queue.
+
+```sh
+mrgn queue add spec.md plan.md --note "before Friday"
 mrgn queue list
-mrgn queue            # review everything queued, one document after another
-mrgn queue --watch    # ...and keep waiting for new documents
+mrgn queue              # review everything queued, one document after another
+mrgn queue --watch      # ...and keep waiting for new ones
 mrgn queue remove plan.md
 mrgn queue clear --done
 ```
 
+Agents add with `mrgn queue add <file> --by <agent-name>` or the `mrgn_queue_add` tool, so you can see who asked for each review.
+
 ## For agents
 
+Three ways in, one result format out.
+
 ### MCP server
+
+Claude Code:
+
+```sh
+claude mcp add mrgn -- mrgn mcp
+```
+
+Claude Desktop, Cursor, VS Code and other MCP hosts:
 
 ```json
 {
   "mcpServers": {
-    "mrgn": { "command": "node", "args": ["/Users/you/tools/mrgn/dist/cli.js", "mcp"] }
+    "mrgn": { "command": "node", "args": ["/Users/you/dev/mrgn/dist/cli.js", "mcp"] }
   }
 }
 ```
 
-Claude Code: `claude mcp add mrgn -- mrgn mcp`. Use the absolute `node .../dist/cli.js` form in apps that do not see your shell PATH (Claude Desktop often does not).
+Use the full `node .../dist/cli.js` path in desktop apps, which often do not see your shell's PATH.
 
 | Tool | What it does |
 |---|---|
-| `mrgn_segment {path}` | List statements: id, line, heading path, text |
-| `mrgn_open {path, narratives?, fresh?, open_browser?}` | Open the review. Hosts with MCP Apps (Claude, ChatGPT, VS Code, Goose) show it inline; elsewhere a browser tab opens. Returns the URL either way |
-| `mrgn_result {path, wait_seconds?}` | Outcome, counts, every declined or amended statement, pending ids. Blocks up to `wait_seconds` for the person to finish |
-| `mrgn_finalize {path, out?}` | Accept all marks, write clean Markdown |
-| `mrgn_queue_add {paths, note?, by?}` | Put documents in the person's queue |
-| `mrgn_queue_list {}` | Queue with status and outcome |
+| `mrgn_open` | Open a review of a file. Hosts with [MCP Apps](https://blog.modelcontextprotocol.io/posts/2026-01-26-mcp-apps/) show it right in the chat; others get a browser tab. Returns the URL either way |
+| `mrgn_result` | The outcome, the counts, and every declined or amended statement with its reason. `wait_seconds` blocks until you finish |
+| `mrgn_segment` | The list of statements with ids, so an agent can tag narratives first |
+| `mrgn_finalize` | Apply all marks and write clean Markdown |
+| `mrgn_queue_add` / `mrgn_queue_list` | Queue documents for later, check their status |
 
-The inline UI also uses three app-only tools (`mrgn_ui_state`, `mrgn_ui_decide`, `mrgn_ui_finish`), hidden from the model in hosts that honour MCP Apps visibility. When the person finishes inline, the UI posts a message to the conversation so the agent picks up the result.
+When you finish a review inside the chat, mrgn posts a message to the conversation so the agent picks up your verdicts.
 
-### CLI
+### Command line
 
-`mrgn <file>` blocks until the review is finished and prints the result JSON on stdout (messages go to stderr):
+`mrgn <file>` waits until you finish, prints the result as JSON on stdout, and exits with a code an agent or a CI job can check:
 
-| Exit | Meaning |
+| Exit code | Meaning |
 |---|---|
-| 0 | every statement approved |
-| 1 | at least one declined or amended |
-| 2 | not finished: statements still pending |
-| 3 | error |
+| `0` | Every statement approved |
+| `1` | At least one declined or amended |
+| `2` | Not finished: statements still pending |
+| `3` | Error |
 
-`mrgn status <file>` prints the last result from the ledger with the same exit codes, so a CI step can gate on review.
+`mrgn status <file>` prints the last result with the same codes. `mrgn segment <file>` prints the statements.
 
 ### Skill
 
-[`skill/mrgn/SKILL.md`](skill/mrgn/SKILL.md) tells any agent when to call mrgn, how to tag narratives, and how to apply the verdicts. Copy the folder into your agent's skills directory (for Claude Code: `~/.claude/skills/mrgn/`).
+[`skill/mrgn/SKILL.md`](skill/mrgn/SKILL.md) teaches an agent when to ask for a review, how to tag narratives, and how to apply your verdicts. For Claude Code:
+
+```sh
+mkdir -p ~/.claude/skills && cp -r ~/dev/mrgn/skill/mrgn ~/.claude/skills/
+```
+
+Then ask: *"Write the launch plan, then send it to mrgn for my review."*
 
 ### Narratives
 
-An agent can group statements by the line of argument they serve. `mrgn segment` gives the ids; pass `{"<id>": "market is saturated", ...}` as `narratives` (MCP) or `--narratives file.json` (CLI). Related statements light up together, and Shift+D declines the whole narrative at once.
+Long documents argue a few things over and over. An agent can tag each statement with the line of argument it serves (from `mrgn segment`, pass `{"<id>": "market is saturated"}` as `--narratives file.json` or the `narratives` argument). Related statements light up together, <kbd>G</kbd> lists them, and <kbd>Shift</kbd>+<kbd>D</kbd> declines a whole narrative at once.
 
-### Result shape
+### Result format
 
 ```json
 {
-  "file": "/abs/notes.md",
-  "ledger": "/abs/notes.mrgn.json",
+  "file": "/Users/you/plans/launch-plan.md",
+  "ledger": "/Users/you/plans/launch-plan.mrgn.json",
   "status": "finished",
   "outcome": "changes_requested",
   "exitCode": 1,
-  "summary": { "total": 42, "approved": 38, "declined": 3, "amended": 1, "pending": 0 },
+  "summary": { "total": 16, "approved": 12, "declined": 2, "amended": 2, "pending": 0 },
   "changes": [
-    { "id": "s1flu69p", "line": 7, "headingPath": ["Memo"], "text": "The market is saturated.",
-      "narrative": "market is saturated", "verdict": "declined", "reason": "No data" }
+    {
+      "id": "s0yq8nx4",
+      "line": 7,
+      "headingPath": ["Launch plan: Atlas 2.0", "Why now"],
+      "text": "Fixing sync will cut churn in half within one quarter.",
+      "verdict": "declined",
+      "reason": "We have no data for this"
+    }
   ],
   "pending": [],
-  "next": "Apply the changes: ..."
+  "next": "Apply the changes: drop declined statements, use the amendment text for amended ones..."
 }
 ```
-
-## What is a statement
-
-One sentence of prose in a paragraph, list item or blockquote, or one whole code block. Sentences are split with the Unicode sentence rules, never inside inline code or links, and common abbreviations (Dr., e.g., U.S.) do not end a sentence. A code block is one item: approve, decline or amend it as a whole; its marks sit on their own lines around the fences. Each table body row is one item; the table is shown as a table, and marks go inside the cells so it stays valid Markdown. Headings, HTML and front matter are shown dimmed and are not reviewed. Statement ids are hashes of the sentence text, so they survive edits elsewhere in the file.
 
 ## Develop
 
 ```sh
 npm install
-npm run build    # TypeScript to dist/, UI bundled into dist/ui.html
+npm run build   # TypeScript to dist/, review UI bundled into dist/ui.html
 npm test
 ```
 
-## Not yet
+`dist/` is committed so a plain clone runs without a build step.
 
-- An LLM pass that rewrites compound sentences into atomic claims (agents can do this today by tagging narratives).
+## Roadmap
+
+- An optional pass that splits compound sentences into single claims.
 - A Claude Code hook that opens mrgn automatically when a plan is written.
+- Publishing to npm.
+
+## License
+
+[MIT](LICENSE)

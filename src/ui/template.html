@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mrgn</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iI0Y3RjdGNCIvPgogIDxyZWN0IHg9IjAuNSIgeT0iMC41IiB3aWR0aD0iNjMiIGhlaWdodD0iNjMiIHJ4PSIxMy41IiBmaWxsPSJub25lIiBzdHJva2U9IiMxRDFEMUIiIHN0cm9rZS1vcGFjaXR5PSIuMDgiLz4KICA8IS0tIHRoZSBtYXJnaW4gLS0+CiAgPHJlY3QgeD0iMTciIHk9IjEyIiB3aWR0aD0iMi41IiBoZWlnaHQ9IjQwIiByeD0iMS4yNSIgZmlsbD0iIzFGOEVDOSIvPgogIDwhLS0gZGltbWVkIGxpbmVzIG9mIHRleHQsIG9uZSBpbiBmb2N1cyAtLT4KICA8cmVjdCB4PSIyNSIgeT0iMTYiIHdpZHRoPSIyNCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIgZmlsbC1vcGFjaXR5PSIuMTYiLz4KICA8cmVjdCB4PSIyNSIgeT0iMjUiIHdpZHRoPSIyOCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIvPgogIDxyZWN0IHg9IjI1IiB5PSIzNCIgd2lkdGg9IjIwIiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDxyZWN0IHg9IjI1IiB5PSI0MyIgd2lkdGg9IjE2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDwhLS0gdGhlIHZlcmRpY3QgbWFyayBpbiB0aGUgbWFyZ2luIC0tPgogIDxjaXJjbGUgY3g9IjExIiBjeT0iMjciIHI9IjIuNiIgZmlsbD0iIzFGOEVDOSIvPgo8L3N2Zz4K">
 <style>
 :root {
   --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1f8ec9;
@@ -35,7 +36,8 @@ body { font: 17px/1.75 var(--font); -webkit-font-smoothing: antialiased; }
 .ctx .h { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); font-weight: 600; }
 .st { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); cursor: pointer; }
 .st.approved { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); }
-.st.declined:not(tr), .st.amended .old, tr.st .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); text-decoration: line-through; text-decoration-thickness: 1px; }
+.st.declined:not(tr), .st.amended .old, tr.st .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
+.st.declined .c, .st .old { text-decoration: line-through; text-decoration-thickness: 1px; }
 .st.amended .new { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); }
 .st .mk { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
 table.md { border-collapse: collapse; white-space: normal; font-size: 15px; line-height: 1.55; margin: 6px 0 0 -10px; }
@@ -43,12 +45,12 @@ table.md th, table.md td { text-align: left; vertical-align: top; padding: 5px 1
 table.md thead th { font-weight: 600; border-bottom: 1px solid color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
 tr.st.declined { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
 tr.st.cur { background: var(--sel); }
-tr.st.declined td .c { text-decoration: line-through; text-decoration-thickness: 1px; }
 tr.st.amended { text-decoration: none; }
 .st.code { display: inline-block; width: 100%; font-size: 15px; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
 .st.code.cur { background: var(--sel); }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
+tr.st.cur .why { display: block; font-size: 13px; }
 .st.cur { --k: 100%; }
 .st.cur.pending { color: var(--ink); }
 body.focus .ctx { --k: 45%; }
@@ -74,7 +76,8 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 .overlay.on { display: flex; }
 .overlay .box { max-width: 60ch; width: 100%; font-size: 15px; line-height: 1.9; }
 .overlay h2 { font-size: 15px; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
-.overlay kbd { display: inline-block; min-width: 4.5em; color: var(--accent); font-family: inherit; }
+.overlay kbd { color: var(--accent); font-family: inherit; }
+#help .box > div { display: grid; grid-template-columns: 6.5em 1fr; }
 .overlay .muted { color: var(--soft); }
 .overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
 .overlay .row.sel { background: var(--sel); }
@@ -91,12 +94,12 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 <div class="overlay" id="help"><div class="box">
   <h2>Keys</h2>
   <div><kbd>A</kbd>approve</div>
-  <div><kbd>D</kbd>decline <span class="muted">then a reason, or Esc to skip it</span></div>
-  <div><kbd>E</kbd>amend <span class="muted">rewrite in place, Enter saves (in code: ⌘/Ctrl+Enter)</span></div>
+  <div><kbd>D</kbd><span>decline <span class="muted">then a reason, or Esc to skip it</span></span></div>
+  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves, in code ⌘/Ctrl+Enter</span></span></div>
   <div><kbd>R</kbd>add or edit the reason</div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
-  <div><kbd>J K</kbd>next, previous <span class="muted">(or arrows)</span></div>
+  <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
   <div><kbd>N</kbd>next pending</div>
   <div><kbd>⇧A ⇧D</kbd>approve or decline the whole narrative</div>
   <div><kbd>G</kbd>narratives</div>

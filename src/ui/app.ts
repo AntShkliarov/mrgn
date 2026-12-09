@@ -184,11 +184,11 @@ function stmtHtml(s: St): string {
   if (s.block === "code") {
     const why = s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "";
     if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
-    return esc(s.raw) + why;
+    return `<span class="c">${esc(s.raw)}</span>${why}`;
   }
   const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
   if (s.verdict === "amended") return `<span class="old">${inline(s.raw)}</span> <span class="new">${inline(s.amendment ?? "")}</span>${why}`;
-  return inline(s.raw) + why;
+  return `<span class="c">${inline(s.raw)}</span>${why}`;
 }
 
 function tableHtml(parts: Piece[]): string {

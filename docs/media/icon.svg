@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#F7F7F4"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#1D1D1B" stroke-opacity=".08"/>
+  <!-- the margin -->
+  <rect x="17" y="12" width="2.5" height="40" rx="1.25" fill="#1F8EC9"/>
+  <!-- dimmed lines of text, one in focus -->
+  <rect x="25" y="16" width="24" height="4" rx="2" fill="#1D1D1B" fill-opacity=".16"/>
+  <rect x="25" y="25" width="28" height="4" rx="2" fill="#1D1D1B"/>
+  <rect x="25" y="34" width="20" height="4" rx="2" fill="#1D1D1B" fill-opacity=".16"/>
+  <rect x="25" y="43" width="16" height="4" rx="2" fill="#1D1D1B" fill-opacity=".16"/>
+  <!-- the verdict mark in the margin -->
+  <circle cx="11" cy="27" r="2.6" fill="#1F8EC9"/>
+</svg>

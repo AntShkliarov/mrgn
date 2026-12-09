@@ -1,7 +1,7 @@
 {
   "name": "mrgn",
   "version": "0.1.0",
-  "description": "Review long Markdown statement by statement: approve, decline, amend. CLI, MCP server and agent skill.",
+  "description": "Review long Markdown statement by statement: approve, decline or amend every sentence. CLI, MCP server with inline UI, and an agent skill.",
   "scripts": {
     "build": "tsc && node build-ui.mjs && chmod +x dist/cli.js",
     "test": "node --test test/*.test.mjs"
@@ -36,5 +36,16 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AntShkliarov/mrgn.git"
-  }
+  },
+  "keywords": [
+    "markdown",
+    "review",
+    "criticmarkup",
+    "mcp",
+    "mcp-apps",
+    "ai-agents",
+    "claude",
+    "cli"
+  ],
+  "homepage": "https://github.com/AntShkliarov/mrgn#readme"
 }
