@@ -102,7 +102,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 .overlay .muted { color: var(--soft); }
 .overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
 .overlay .row.sel { background: var(--sel); }
-#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; color: var(--soft); opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; color: var(--soft); opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; text-align: center; }
 #toast.on { opacity: 1; }
 #empty { display: none; text-align: center; color: var(--soft); padding-top: 40vh; }
 </style>
@@ -121,7 +121,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
   <div><kbd>⇧C</kbd>overall comment on the document</div>
   <div><kbd>S</kbd><span>spike <span class="muted">needs research before you can decide</span></span></div>
-  <div><kbd>⇧S</kbd><span>spikes <span class="muted">dispatch research, read findings, decide</span></span></div>
+  <div><kbd>⇧S</kbd><span>spikes <span class="muted">hand research to an agent, read findings, decide</span></span></div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
   <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
@@ -141,7 +141,7 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
 <div class="overlay" id="spikes"><div class="box">
   <h2>Spikes</h2>
   <div id="spikeList"></div>
-  <p class="muted">↑ ↓ choose · Enter go to the statement · P send to an agent · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
+  <p class="muted">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
 <div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
   <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
 <script>/*APP*/</script>

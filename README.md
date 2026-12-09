@@ -97,7 +97,7 @@ Some statements you can neither approve nor decline: "is 40% real?", "did legal 
 |---|---|
 | <kbd>↑</kbd> <kbd>↓</kbd> | Choose a spike |
 | <kbd>Enter</kbd> | Go to the statement |
-| <kbd>P</kbd> | Send it to an agent. Inside an MCP Apps host the research brief goes into the chat; in a browser tab it is copied, ready to paste into any agent |
+| <kbd>P</kbd> | In a browser tab: copy the research brief, ready to paste into Claude Code, Cursor or any agent. Inside an MCP Apps host: send the brief to the agent in that chat |
 | <kbd>A</kbd> <kbd>D</kbd> <kbd>E</kbd> | Decide now, with the findings in front of you |
 | <kbd>X</kbd> | Drop the spike (back to pending) |
 
