@@ -59,6 +59,7 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>X</kbd> | Back to pending |
 | <kbd>U</kbd> | Undo |
 | <kbd>J</kbd> <kbd>K</kbd> or arrows | Next, previous |
+| <kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>Shift</kbd>+<kbd>J</kbd> <kbd>K</kbd>, <kbd>Shift</kbd>+click) | Select several statements. <kbd>A</kbd>, <kbd>D</kbd>, <kbd>S</kbd> and <kbd>X</kbd> then act on all of them, and <kbd>E</kbd> rewrites them as one passage. <kbd>Esc</kbd> clears the selection |
 | <kbd>N</kbd> | Next pending statement |
 | <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see below) |
 | <kbd>G</kbd> | Narratives overview |

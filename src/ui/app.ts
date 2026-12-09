@@ -64,6 +64,8 @@ let state: State;
 let byId = new Map<string, St>();
 let order: string[] = [];
 let cur = 0;
+/** Where a Shift+arrow selection started; null when nothing is selected. */
+let anchor: number | null = null;
 let backend: Backend;
 let editing = false;
 let finishArmed = false;
@@ -297,7 +299,7 @@ function rerender(id: string): void {
   const s = byId.get(id)!;
   const e = el(id);
   if (!e) return;
-  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}`;
+  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
   if (s.block === "row") return void (e.innerHTML = rowHtml(s));
   e.innerHTML = stmtHtml(s);
 }
@@ -335,6 +337,7 @@ function bar(): void {
   const parts = [
     `<span>${esc(state.file)}</span>`,
     `<span><b>${done}</b> of ${s.total} reviewed</span>`,
+    anchor !== null ? `<span class="acc">${selection().length} selected · A D E S X apply to all · Esc clears</span>` : "",
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
@@ -397,8 +400,44 @@ function nextPending(from = cur): void {
 }
 
 function move(d: number): void {
+  clearSelection();
   cur = Math.max(0, Math.min(order.length - 1, cur + d));
   focusCur();
+}
+
+/** The selected statement ids in document order: the Shift+arrow range, or just the current one. */
+function selection(): string[] {
+  if (anchor === null) return [order[cur]];
+  const [a, b] = anchor < cur ? [anchor, cur] : [cur, anchor];
+  return order.slice(a, b + 1);
+}
+
+function extendTo(i: number): void {
+  if (anchor === null) anchor = cur;
+  cur = Math.max(0, Math.min(order.length - 1, i));
+  if (cur === anchor) anchor = null;
+  paintSelection();
+  focusCur();
+}
+
+function paintSelection(): void {
+  docEl.querySelectorAll(".st.sel").forEach((e) => e.classList.remove("sel"));
+  if (anchor === null) return;
+  for (const id of selection()) el(id)?.classList.add("sel");
+}
+
+function clearSelection(): void {
+  if (anchor === null) return;
+  anchor = null;
+  paintSelection();
+  bar();
+}
+
+/** After acting on a selection, continue from its last statement. */
+function afterSelection(ids: string[]): void {
+  const last = order.indexOf(ids[ids.length - 1]);
+  clearSelection();
+  if (last >= 0) cur = last;
 }
 
 /** Put an editor right after a statement; inside a table it gets its own full-width row. */
@@ -481,6 +520,48 @@ function amendInPlace(s: St): Promise<string | null> {
   });
 }
 
+/** Edit several selected statements as one passage; the editor replaces them on the page. */
+function amendPassage(list: St[]): Promise<string | null> {
+  const els = list.map((x) => el(x.id)!);
+  const original = list.map((x) => x.amendment ?? x.raw).join(" ");
+  editing = true;
+  return new Promise((res) => {
+    const ta = document.createElement("textarea");
+    ta.className = "edit";
+    ta.value = original;
+    els.forEach((e) => (e.style.display = "none"));
+    const remove = placeAfter(els[els.length - 1], ta);
+    const fit = () => {
+      ta.style.height = "auto";
+      ta.style.height = ta.scrollHeight + "px";
+    };
+    fit();
+    ta.addEventListener("input", fit);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    const done = (v: string | null) => {
+      remove();
+      els.forEach((e) => (e.style.display = ""));
+      editing = false;
+      scrollEl.focus();
+      res(v);
+    };
+    ta.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        const v = ta.value.trim();
+        done(v && v !== original ? v : null);
+      } else if (ev.key === "Escape") done(null);
+    });
+  });
+}
+
+/** One undo step for several changes made together. */
+function snapshot(ids: string[]): void {
+  undo.push({ ids, prev: ids.map((i) => ({ ...pick(byId.get(i)!) })), cur });
+}
+
 function narrativeIds(s: St): string[] {
   if (!s.narrative) return [s.id];
   return state.statements.filter((x) => x.narrative === s.narrative && x.verdict === "pending").map((x) => x.id).concat(s.verdict === "pending" ? [] : [s.id]);
@@ -514,6 +595,16 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     return finish();
   }
   if (!s) return;
+  if (k === "Escape" && anchor !== null) return clearSelection();
+  const down = k === "J" || ((k === "ArrowDown" || k === "ArrowRight") && ev.shiftKey);
+  const up = k === "K" || ((k === "ArrowUp" || k === "ArrowLeft") && ev.shiftKey);
+  if (down || up) {
+    ev.preventDefault();
+    return extendTo(cur + (down ? 1 : -1));
+  }
+  const sel = selection();
+  const many = sel.length > 1;
+  const lastEl = el(sel[sel.length - 1])!;
   switch (k) {
     case "j":
     case "ArrowDown":
@@ -533,6 +624,12 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "g":
       return openNarratives();
     case "a":
+      if (many) {
+        apply(sel, "approved");
+        toast(`Approved ${sel.length} statements`);
+        afterSelection(sel);
+        return nextPending();
+      }
       apply([s.id], "approved", undefined, s.verdict === "approved" ? s.reason : undefined);
       return nextPending();
     case "A": {
@@ -544,14 +641,31 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "d":
     case "D": {
       ev.preventDefault();
-      const ids = k === "D" ? narrativeIds(s) : [s.id];
-      const reason = await askReason(el(s.id)!, s.verdict === "declined" ? s.reason : "");
+      const ids = k === "D" ? narrativeIds(s) : sel;
+      const reason = await askReason(k === "D" ? el(s.id)! : lastEl, !many && s.verdict === "declined" ? s.reason : "");
       apply(ids, "declined", undefined, reason ?? undefined);
-      if (ids.length > 1) toast(`Declined ${ids.length} statements in “${s.narrative}”`);
+      if (k === "D" && ids.length > 1) toast(`Declined ${ids.length} statements in “${s.narrative}”`);
+      else if (many) toast(`Declined ${ids.length} statements`);
+      afterSelection(sel);
       return nextPending();
     }
     case "e": {
       ev.preventDefault();
+      if (many) {
+        const list = sel.map((i) => byId.get(i)!);
+        if (list.some((x) => x.block === "code" || x.block === "row")) return toast("Amend code blocks and table rows one at a time");
+        const text = await amendPassage(list);
+        if (text === null) return focusCur();
+        // The first statement carries the new passage; the rest fold into it.
+        snapshot(sel);
+        apply([sel[0]], "amended", text, undefined, false);
+        apply(sel.slice(1), "declined", undefined, "merged into the amended passage", false);
+        const reason = await askReason(el(sel[0])!, "");
+        if (reason) apply([sel[0]], "amended", text, reason, false);
+        toast(`Rewrote ${sel.length} statements as one passage`);
+        afterSelection(sel);
+        return nextPending();
+      }
       const text = await amendInPlace(s);
       if (text === null) return focusCur();
       apply([s.id], "amended", text);
@@ -575,9 +689,10 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
       return void overallComment(false);
     case "s": {
       ev.preventDefault();
-      const q = await askReason(el(s.id)!, s.verdict === "spike" ? s.reason ?? "" : "", "spike: what needs to be found out before you can decide? (Enter to save, Esc to cancel)");
+      const q = await askReason(lastEl, !many && s.verdict === "spike" ? s.reason ?? "" : "", `spike${many ? ` for ${sel.length} statements` : ""}: what needs to be found out before you can decide? (Enter to save, Esc to cancel)`);
       if (q === null) return focusCur();
-      apply([s.id], "spike", undefined, q || "needs research");
+      apply(sel, "spike", undefined, q || "needs research");
+      afterSelection(sel);
       void refresh();
       return nextPending();
     }
@@ -594,7 +709,8 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "x":
     case "Backspace":
       ev.preventDefault();
-      return apply([s.id], "pending");
+      apply(sel, "pending");
+      return clearSelection();
     case "u": {
       const last = undo.pop();
       if (!last) return toast("Nothing to undo");
@@ -835,7 +951,10 @@ async function boot(): Promise<void> {
   docEl.addEventListener("click", (e) => {
     const t = (e.target as HTMLElement).closest(".st") as HTMLElement | null;
     if (!t || editing) return;
-    cur = order.indexOf(t.dataset.id!);
+    const i = order.indexOf(t.dataset.id!);
+    if ((e as MouseEvent).shiftKey) return extendTo(i);
+    clearSelection();
+    cur = i;
     focusCur();
   });
 }
