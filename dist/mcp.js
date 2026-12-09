@@ -8,6 +8,7 @@ import { segment } from "./core/segment.js";
 import { readFileSync } from "node:fs";
 import { ReviewHttp, openBrowser, uiHtml } from "./http.js";
 import { enqueue, readQueue, pendingCount } from "./core/queue.js";
+import { findLive, reachable, waitForResult } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 const UI_URI = `ui://${APP_NAME}/review.html`;
 const UI_MIME = "text/html;profile=mcp-app";
@@ -39,6 +40,16 @@ export async function runMcp() {
             throw new Error(`No live review session ${id}. Call ${APP_NAME}_open again.`);
         return s;
     };
+    // Reviews this server joined rather than opened: session id -> API base in the other process.
+    const remote = new Map();
+    const call = async (id, route, body) => {
+        const r = await fetch(`${remote.get(id)}/${route}`, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json();
+        if (!r.ok)
+            throw new Error(j?.error ?? `The review in the other process answered ${r.status}`);
+        return j;
+    };
+    const sumOf = (st) => `${st.summary.total - st.summary.pending} of ${st.summary.total} reviewed`;
     server.registerResource("review-ui", UI_URI, { title: `${APP_NAME} review stream`, mimeType: UI_MIME, _meta: { ui: { prefersBorder: false } } }, async () => ({ contents: [{ uri: UI_URI, mimeType: UI_MIME, text: uiHtml() }] }));
     server.registerTool(`${APP_NAME}_segment`, {
         title: "List statements",
@@ -63,6 +74,22 @@ export async function runMcp() {
     }, async ({ path, narratives, fresh, open_browser }) => {
         const abs = resolve(path);
         let s = byPath.get(abs);
+        if (!s || s.finished) {
+            // Already open elsewhere (the CLI, the queue, another agent's server)? Join that review.
+            const rec = findLive(abs);
+            if (rec && (await reachable(rec))) {
+                if (fresh)
+                    throw new Error(`${abs} is open for review at ${rec.url}. Ask the person to finish or close it before starting over.`);
+                remote.set(rec.sessionId, rec.api);
+                const st = await call(rec.sessionId, "state");
+                if (open_browser)
+                    openBrowser(rec.url);
+                return text(`Joined the review of ${abs} already open in another process: ${st.summary.total} statements, ${st.summary.pending} pending.\n` +
+                    `Browser URL: ${rec.url}\n` +
+                    (narratives ? "Narratives were not applied: the review was opened without them. " : "") +
+                    `Next: call ${APP_NAME}_result with wait_seconds to collect the verdicts.`, { sessionId: rec.sessionId, url: rec.url, file: abs, summary: st.summary, joined: true });
+            }
+        }
         if (!s || s.finished || fresh) {
             s = ReviewSession.open(abs, { narratives, fresh });
             byPath.set(abs, s);
@@ -94,7 +121,8 @@ export async function runMcp() {
         const s = byPath.get(abs);
         if (s && wait_seconds)
             await s.waitFinished(wait_seconds * 1000);
-        const r = s ? s.result() : readResult(abs);
+        // Not ours: the review may be open in the CLI or another server. Its ledger tells us when it is done.
+        const r = s ? s.result() : wait_seconds ? await waitForResult(abs, wait_seconds * 1000) : readResult(abs);
         return text(JSON.stringify(r, null, 1), r);
     });
     server.registerTool(`${APP_NAME}_finalize`, {
@@ -165,8 +193,8 @@ export async function runMcp() {
     // Tools below are for the inline UI only; the model does not see them.
     const appOnly = { ui: { resourceUri: UI_URI, visibility: ["app"] } };
     server.registerTool(`${APP_NAME}_ui_state`, { description: "UI only: full state of a review session.", inputSchema: { session_id: z.string() }, _meta: appOnly }, async ({ session_id }) => {
-        const st = session(session_id).uiState();
-        return text(`${st.summary.total - st.summary.pending} of ${st.summary.total} reviewed`, st);
+        const st = remote.has(session_id) ? await call(session_id, "state") : session(session_id).uiState();
+        return text(sumOf(st), st);
     });
     server.registerTool(`${APP_NAME}_ui_decide`, {
         description: "UI only: record the person's verdict on statements.",
@@ -179,6 +207,10 @@ export async function runMcp() {
         },
         _meta: appOnly,
     }, async ({ session_id, ids, verdict, amendment, reason }) => {
+        if (remote.has(session_id)) {
+            const st = await call(session_id, "decide", { ids, verdict, amendment, reason });
+            return text(sumOf(st), { summary: st.summary });
+        }
         const s = session(session_id);
         s.decide(ids, verdict, amendment, reason);
         const sum = s.summary();
@@ -189,6 +221,8 @@ export async function runMcp() {
         inputSchema: { session_id: z.string(), id: z.string().optional(), text: z.string() },
         _meta: appOnly,
     }, async ({ session_id, id, text: t }) => {
+        if (remote.has(session_id))
+            return await call(session_id, "comment", { id, text: t }), text("ok");
         const s = session(session_id);
         if (id)
             s.comment(id, t);
@@ -197,10 +231,17 @@ export async function runMcp() {
         return text("ok");
     });
     server.registerTool(`${APP_NAME}_ui_cursor`, { description: "UI only: remember which statement the person is on.", inputSchema: { session_id: z.string(), id: z.string() }, _meta: appOnly }, async ({ session_id, id }) => {
+        if (remote.has(session_id))
+            return await call(session_id, "cursor", { id }), text("ok");
         session(session_id).setCursor(id);
         return text("ok");
     });
     server.registerTool(`${APP_NAME}_ui_finish`, { description: "UI only: the person finished the review.", inputSchema: { session_id: z.string(), comment: z.string().optional() }, _meta: appOnly }, async ({ session_id, comment }) => {
+        if (remote.has(session_id)) {
+            const st = await call(session_id, "finish", comment === undefined ? {} : { comment });
+            const r = readResult(st.path);
+            return text(JSON.stringify(r), r);
+        }
         const s = session(session_id);
         if (comment !== undefined)
             s.setDocComment(comment);

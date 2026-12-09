@@ -179,7 +179,7 @@ Claude Desktop, Cursor, VS Code and other MCP hosts:
 | Tool | What it does |
 |---|---|
 | `mrgn_open` | Open a review of a file. Hosts with [MCP Apps](https://blog.modelcontextprotocol.io/posts/2026-01-26-mcp-apps/) show it right in the chat; others get a browser tab. Returns the URL either way |
-| `mrgn_result` | The outcome, the counts, every declined or amended statement with its reason, your overall comment and notes. `wait_seconds` blocks until you finish |
+| `mrgn_result` | The outcome, the counts, every declined or amended statement with its reason, your overall comment and notes. `wait_seconds` blocks until you finish, even for a review opened elsewhere |
 | `mrgn_segment` | The list of statements with ids, so an agent can tag narratives first |
 | `mrgn_finalize` | Apply all marks and write clean Markdown |
 | `mrgn_queue_add` / `mrgn_queue_list` | Queue documents for later, check their status |
@@ -200,7 +200,17 @@ When you finish a review inside the chat, mrgn posts a message to the conversati
 | `3` | Error |
 | `4` | Spikes open: research needed before the person can decide |
 
-`mrgn status <file>` prints the last result with the same codes. `mrgn segment <file>` prints the statements. `mrgn spikes` and `mrgn spike` work with spikes (see [Spikes](#reviewing)).
+`mrgn status <file>` prints the last result with the same codes; add `--wait [seconds]` to block until the review finishes. `mrgn segment <file>` prints the statements. `mrgn spikes` and `mrgn spike` work with spikes (see [Spikes](#reviewing)).
+
+### Join a review in progress
+
+Started a review from the terminal and want your Claude Code or Cursor session to pick up the verdicts? Just ask it to wait for your review of that file. There is only ever one review of a file at a time, and everyone joins it:
+
+- `mrgn_open` on a file that is already open returns the same review and URL. In hosts with MCP Apps the inline view drives that same review.
+- `mrgn_result {path, wait_seconds}` and `mrgn status <file> --wait` wait until you finish, wherever the review was opened.
+- A second `mrgn <file>` joins too, and exits with the same result.
+
+Open reviews are recorded in `~/.mrgn/live/` with their URL and process. A record whose process has gone is ignored. `--fresh` refuses to start over while the review is still open.
 
 ### Skill
 

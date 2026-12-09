@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { VERDICTS } from "./core/ledger.js";
+import { registerLive, unregisterLive } from "./core/live.js";
 const here = dirname(fileURLToPath(import.meta.url));
 let uiCache;
 /** The single-file review UI, built by `npm run build:ui`. */
@@ -50,10 +51,22 @@ export class ReviewHttp {
         this.host = host;
         this.wantedPort = wantedPort;
     }
+    /** Serve a session. Call after start(): the review is recorded as live so other agents can join it. */
     add(s, fromQueue = false) {
+        const first = !this.sessions.has(s.id);
         this.sessions.set(s.id, s);
         if (fromQueue)
             this.queueIds.add(s.id);
+        if (!this.port || s.finished)
+            return;
+        try {
+            registerLive({ path: s.path, url: this.url(s), api: `http://${this.host}:${this.port}/api/s/${s.id}`, sessionId: s.id });
+        }
+        catch {
+            /* joining is a convenience; the review works without it */
+        }
+        if (first)
+            s.onFinish(() => unregisterLive(s.path, s.id));
     }
     queueUrl() {
         return `http://${this.host}:${this.port}/queue`;
@@ -74,6 +87,8 @@ export class ReviewHttp {
         return `http://${this.host}:${this.port}/s/${s.id}`;
     }
     close() {
+        for (const s of this.sessions.values())
+            unregisterLive(s.path, s.id);
         this.server?.close();
         this.server = undefined;
     }

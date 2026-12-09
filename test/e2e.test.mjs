@@ -202,3 +202,61 @@ test("spikes over the CLI: S in review exits 4; a sub-agent claims and answers f
   assert.equal(r.code, 4, r.err);
   assert.equal(JSON.parse(r.out).outcome, "research_needed");
 });
+
+test("attach: a second CLI and status --wait join a review already open, and wait for it", async () => {
+  const home = tmp();
+  const env = { MRGN_HOME: home };
+  const f = join(home, "doc.md");
+  writeFileSync(f, "# T\n\nAlpha is true. Beta is false.\n");
+  const first = run([f, "--no-open"], env);
+  const page = await first.url;
+  const second = run([f, "--no-open"], env);
+  assert.equal(await second.url, page, "the second CLI joins the same review instead of starting another");
+  const waiter = run(["status", f, "--wait", "20"], env);
+  const base = page.replace("/s/", "/api/s/");
+  const [a, b] = (await api(base, "/state")).statements.map((s) => s.id);
+  await api(base, "/decide", { ids: [a], verdict: "approved" });
+  await api(base, "/decide", { ids: [b], verdict: "declined" });
+  await new Promise((r) => setTimeout(r, 300));
+  await api(base, "/finish", {});
+  for (const p of [first, second, waiter]) {
+    const r = await p.done;
+    assert.equal(r.code, 1, r.err);
+    assert.equal(JSON.parse(r.out).outcome, "changes_requested");
+  }
+  assert.match((await second.done).err, /already open for review/);
+  const { readdirSync } = await import("node:fs");
+  assert.deepEqual(readdirSync(join(home, "live")), [], "the live record is gone once the review ends");
+});
+
+test("attach over MCP: mrgn_open joins a CLI review; inline decisions and the result go through it", async () => {
+  const home = tmp();
+  const f = join(home, "doc.md");
+  writeFileSync(f, "# T\n\nAlpha is true. Beta is false.\n");
+  const cliRun = run([f, "--no-open"], { MRGN_HOME: home });
+  const page = await cliRun.url;
+  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp"], env: { ...process.env, MRGN_HOME: home } });
+  const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+  await client.connect(transport);
+  try {
+    const o = await client.callTool({ name: "mrgn_open", arguments: { path: f, open_browser: false } });
+    assert.equal(o.structuredContent.joined, true);
+    assert.equal(o.structuredContent.url, page);
+    const sid = o.structuredContent.sessionId;
+    const fresh = await client.callTool({ name: "mrgn_open", arguments: { path: f, fresh: true, open_browser: false } });
+    assert.ok(fresh.isError, "fresh refuses to open a second review over a live one");
+    const st = await client.callTool({ name: "mrgn_ui_state", arguments: { session_id: sid } });
+    const [a, b] = st.structuredContent.statements.map((s) => s.id);
+    await client.callTool({ name: "mrgn_ui_decide", arguments: { session_id: sid, ids: [a, b], verdict: "approved" } });
+    const waiting = client.callTool({ name: "mrgn_result", arguments: { path: f, wait_seconds: 20 } });
+    setTimeout(() => client.callTool({ name: "mrgn_ui_finish", arguments: { session_id: sid, comment: "Good" } }), 300);
+    const r = (await waiting).structuredContent;
+    assert.equal(r.status, "finished");
+    assert.equal(r.outcome, "approved");
+    assert.equal(r.comment, "Good");
+    const c = await cliRun.done;
+    assert.equal(c.code, 0, c.err);
+  } finally {
+    await client.close();
+  }
+});
