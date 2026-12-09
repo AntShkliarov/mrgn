@@ -70,7 +70,7 @@ function httpBackend(api: string): Backend {
 }
 
 function mcpBackend(): Promise<Backend> {
-  const app = new App({ name: "mrgn", version: "0.2.0" }, {});
+  const app = new App({ name: "mrgn", version: "0.2.1" }, {});
   let sessionId = "";
   let toolPrefix = "mrgn";
   return new Promise((resolveBackend) => {

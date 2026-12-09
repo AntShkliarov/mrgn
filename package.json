@@ -1,6 +1,6 @@
 {
   "name": "@mrgn/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Review long Markdown statement by statement: approve, decline or amend every sentence. CLI, MCP server with inline UI, and an agent skill.",
   "scripts": {
     "build": "tsc && node build-ui.mjs && chmod +x dist/cli.js",
