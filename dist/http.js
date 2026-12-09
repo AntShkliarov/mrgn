@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
+import { VERDICTS } from "./core/ledger.js";
 const here = dirname(fileURLToPath(import.meta.url));
 let uiCache;
 /** The single-file review UI, built by `npm run build:ui`. */
@@ -10,7 +11,6 @@ export function uiHtml() {
     uiCache ??= readFileSync(join(here, "ui.html"), "utf8");
     return uiCache;
 }
-const VERDICTS = ["pending", "approved", "declined", "amended"];
 function body(req) {
     return new Promise((res, rej) => {
         let data = "";

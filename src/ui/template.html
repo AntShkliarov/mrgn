@@ -8,18 +8,18 @@
 <style>
 :root {
   --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1f8ec9;
-  --decline: #a8a8a1; --sel: rgba(31,142,201,.08);
+  --decline: #a8a8a1; --sel: rgba(31,142,201,.08); --spike: #b7791f;
   --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Mono S", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --dim: .26;
 }
 :root[data-theme="dark"] {
   --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
-  --decline: #6b6b66; --sel: rgba(79,179,230,.10);
+  --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
-    --decline: #6b6b66; --sel: rgba(79,179,230,.10);
+    --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a;
   }
 }
 * { box-sizing: border-box; }
@@ -52,11 +52,25 @@ tr.st.amended { text-decoration: none; }
 .st .note .t { display: none; }
 .st.cur .note .t { display: inline; }
 tr.st.cur .note { display: block; font-size: 13px; }
+.st .spk { color: color-mix(in srgb, var(--spike) var(--k), var(--bg)); font-weight: 600; }
+.st .spk .t { display: none; font-weight: 400; font-style: italic; }
+.st.cur .spk .t { display: inline; }
+.st.spike .c { text-decoration: underline dotted color-mix(in srgb, var(--spike) var(--k), var(--bg)); text-underline-offset: 4px; }
+.st .found { display: none; }
+.st.cur .found { display: block; white-space: pre-wrap; margin: 8px 0 4px; padding: 8px 12px; border-left: 2px solid var(--spike); background: var(--sel); font-size: 15px; line-height: 1.6; color: var(--ink); }
+.st .found .muted { color: var(--soft); font-weight: 400; }
+#bar .spkc { color: var(--spike); }
+#spikeList .spike { padding: 10px 12px; border-radius: 4px; cursor: pointer; margin-bottom: 4px; }
+#spikeList .spike.sel { background: var(--sel); }
+#spikeList .q { color: var(--spike); }
+#spikeList .txt { color: var(--ink); }
+#spikeList .found { white-space: pre-wrap; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--spike); color: var(--ink); }
+#spikeList .st-answered { color: var(--spike); font-weight: 600; }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
 tr.st.cur .why { display: block; font-size: 13px; }
 .st.cur { --k: 100%; }
-.st.cur.pending { color: var(--ink); }
+.st.cur.pending, .st.cur.spike { color: var(--ink); }
 body.focus .ctx { --k: 45%; }
 body.focus .st:not(.cur) { --k: 34%; }
 body.focus .st.approved:not(.cur) { --k: 42%; }
@@ -103,6 +117,8 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <div><kbd>R</kbd>add or edit the reason</div>
   <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
   <div><kbd>⇧C</kbd>overall comment on the document</div>
+  <div><kbd>S</kbd><span>spike <span class="muted">needs research before you can decide</span></span></div>
+  <div><kbd>⇧S</kbd><span>spikes <span class="muted">dispatch research, read findings, decide</span></span></div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
   <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
@@ -118,6 +134,10 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <p class="muted" style="margin-top:-.6em">What should happen next with this document? Optional; the agent reads it first.</p>
   <textarea id="overallText" class="edit" rows="5"></textarea>
   <p class="muted" id="overallHint"></p></div></div>
+<div class="overlay" id="spikes"><div class="box">
+  <h2>Spikes</h2>
+  <div id="spikeList"></div>
+  <p class="muted">↑ ↓ choose · Enter go to the statement · P send to an agent · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
 <div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
   <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
 <script>/*APP*/</script>

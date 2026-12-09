@@ -24,13 +24,20 @@ const DOC_COMMENT = /^\{>>mrgn review: [\s\S]*?<<\}\n\n/;
 /** A note on prose highlights the sentence: {==text==}{>>note<<}. Notes on code and rows live in the ledger only. */
 function withNote(st, d, note) {
     const out = renderOne(st, d);
-    if (!note?.trim() || st.block === "code" || st.block === "row")
+    if (st.block === "code" || st.block === "row")
         return out;
-    const c = `{>>${safe(note.trim())}<<}`;
-    return out === st.raw ? `{==${st.raw}==}${c}` : out + c;
+    const parts = [];
+    // A spike highlights the sentence with what to find out: {==text==}{>>spike: question<<}
+    if (d?.verdict === "spike")
+        parts.push(`{>>spike: ${safe(d.reason?.trim() || "needs research")}<<}`);
+    if (note?.trim())
+        parts.push(`{>>${safe(note.trim())}<<}`);
+    if (!parts.length)
+        return out;
+    return out === st.raw ? `{==${st.raw}==}${parts.join("")}` : out + parts.join("");
 }
 function renderOne(st, d) {
-    if (!d || d.verdict === "approved" || d.verdict === "pending")
+    if (!d || d.verdict === "approved" || d.verdict === "pending" || d.verdict === "spike")
         return st.raw;
     if (d.verdict === "amended" && d.amendment === undefined)
         return st.raw;

@@ -1,6 +1,21 @@
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
 
-type Verdict = "pending" | "approved" | "declined" | "amended";
+type Verdict = "pending" | "approved" | "declined" | "amended" | "spike";
+interface Findings {
+  text: string;
+  by: string;
+  at: string;
+}
+interface Spike {
+  key: string;
+  status: "open" | "claimed" | "answered";
+  id: string;
+  text: string;
+  question: string;
+  claim?: { by: string; at: string };
+  findings?: Findings;
+  brief: string;
+}
 interface St {
   id: string;
   block?: string;
@@ -12,6 +27,7 @@ interface St {
   amendment?: string;
   reason?: string;
   comment?: string;
+  findings?: Findings;
 }
 type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
 interface State {
@@ -23,6 +39,7 @@ interface State {
   finished: boolean;
   pieces: Piece[];
   statements: St[];
+  spikes: Spike[];
 }
 interface Backend {
   mode: "http" | "mcp";
@@ -31,6 +48,8 @@ interface Backend {
   finish(st: State, comment: string): Promise<void>;
   comment(id: string | undefined, text: string): Promise<void>;
   cursor(id: string): Promise<void>;
+  /** Hand a spike to an agent. Returns how it was handed over. */
+  dispatch(sp: Spike): Promise<"sent" | "copied">;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -65,6 +84,7 @@ function httpBackend(api: string): Backend {
     decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
     finish: async (_st, comment) => void (await post("/finish", { comment })),
     comment: async (id, text) => void (await post("/comment", { id, text })),
+    dispatch: async (sp) => (await copy(sp.brief), "copied"),
     cursor: async (id) => void (await post("/cursor", { id })),
   };
 }
@@ -86,6 +106,19 @@ function mcpBackend(): Promise<Backend> {
       },
       cursor: async (id) => void (await app.callServerTool({ name: `${toolPrefix}_ui_cursor`, arguments: { session_id: sessionId, id } })),
       comment: async (id, text) => void (await app.callServerTool({ name: `${toolPrefix}_ui_comment`, arguments: { session_id: sessionId, id, text } })),
+      dispatch: async (sp) => {
+        try {
+          const r = await app.sendMessage({
+            role: "user",
+            content: [{ type: "text", text: `Please research this spike, ideally with a sub-agent, and attach the findings with ${toolPrefix}_spike_findings.\n\n${sp.brief}` }],
+          });
+          if (!(r as { isError?: boolean })?.isError) return "sent";
+        } catch {
+          /* fall back to the clipboard */
+        }
+        await copy(sp.brief);
+        return "copied";
+      },
       finish: async (st, comment) => {
         await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId, comment } });
         const s = summary();
@@ -118,6 +151,19 @@ function mcpBackend(): Promise<Backend> {
       if (name && name.endsWith("_open")) toolPrefix = name.slice(0, -"_open".length);
     });
   });
+}
+
+async function copy(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
 }
 
 function applyTheme(t?: string): void {
@@ -168,7 +214,12 @@ function cells(row: string): string[] {
 }
 
 function noteHtml(s: St): string {
-  return s.comment ? ` <span class="note">✎<span class="t"> ${esc(s.comment)}</span></span>` : "";
+  let h = s.comment ? ` <span class="note">✎<span class="t"> ${esc(s.comment)}</span></span>` : "";
+  if (s.verdict === "spike") {
+    h += ` <span class="spk">?<span class="t"> ${esc(s.reason || "needs research")}</span></span>`;
+    if (s.findings) h += `<span class="found"><b>Findings</b> <span class="muted">by ${esc(s.findings.by)}</span>\n${esc(s.findings.text)}</span>`;
+  }
+  return h;
 }
 
 function rowHtml(s: St): string {
@@ -182,7 +233,7 @@ function rowHtml(s: St): string {
     const w = neu?.[i] ?? (neu ? "" : o);
     tds.push(neu && o !== w ? `<span class="old">${inline(o)}</span>${o && w ? " " : ""}<span class="new">${inline(w)}</span>` : inline(o));
   }
-  const why = (s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
+  const why = (s.reason && s.verdict !== "spike" ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
   return tds.map((t, i) => `<td style="text-align:${align[i] ?? "left"}"><span class="c">${t}</span>${i === n - 1 ? why : ""}</td>`).join("");
 }
 
@@ -191,11 +242,11 @@ const tableAlign = new Map<string, string[]>();
 function stmtHtml(s: St): string {
   if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
-    const why = (s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "") + (s.comment ? "\n" + noteHtml(s).trim() : "");
+    const why = (s.reason && s.verdict !== "spike" ? `\n<span class="why">(${esc(s.reason)})</span>` : "") + (noteHtml(s) ? "\n" + noteHtml(s).trim() : "");
     if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
     return `<span class="c">${esc(s.raw)}</span>${why}`;
   }
-  const why = (s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
+  const why = (s.reason && s.verdict !== "spike" ? ` <span class="why">(${esc(s.reason)})</span>` : "") + noteHtml(s);
   if (s.verdict === "amended") return `<span class="old">${inline(s.raw)}</span> <span class="new">${inline(s.amendment ?? "")}</span>${why}`;
   return `<span class="c">${inline(s.raw)}</span>${why}`;
 }
@@ -268,7 +319,7 @@ function focusCur(smooth = true): void {
 }
 
 function summary() {
-  const s = { total: order.length, approved: 0, declined: 0, amended: 0, pending: 0 };
+  const s = { total: order.length, approved: 0, declined: 0, amended: 0, spike: 0, pending: 0 };
   for (const st of state.statements) s[st.verdict]++;
   return s;
 }
@@ -279,7 +330,7 @@ function notes(): number {
 
 function bar(): void {
   const s = summary();
-  const done = s.total - s.pending;
+  const done = s.total - s.pending - s.spike;
   const st = byId.get(order[cur]);
   const parts = [
     `<span>${esc(state.file)}</span>`,
@@ -287,13 +338,14 @@ function bar(): void {
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
+    s.spike ? `<span class="spkc">? ${s.spike} spike${s.spike > 1 ? "s" : ""}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
     queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
     st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
     state.finished
       ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : queue ? "Finished. Opening the next document…" : "Finished. You can close this tab"}</span>`
       : s.pending === 0 && s.total
-        ? `<span class="acc">All reviewed. ⇧Enter to finish</span>`
-        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>C</b> comment  <b>?</b> all keys</span>`,
+        ? `<span class="acc">${s.spike ? "Only spikes left. ⇧S to send them for research, ⇧Enter to finish" : "All reviewed. ⇧Enter to finish"}</span>`
+        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>C</b> comment  <b>S</b> spike  <b>?</b> all keys</span>`,
   ];
   barEl.innerHTML = parts.filter(Boolean).join("");
 }
@@ -322,8 +374,11 @@ function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: str
   }
   state.finished = false;
   finishArmed = false;
+  if (verdict !== "spike") state.spikes = state.spikes.filter((x) => !ids.includes(x.id));
   bar();
   saving = saving.then(() => backend.decide(ids, verdict, amendment, reason)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+  // A new or changed spike gets its key and brief from the server.
+  if (verdict === "spike") saving = saving.then(refresh);
 }
 
 function pick(s: St) {
@@ -450,6 +505,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     return;
   }
   if (narrEl.classList.contains("on")) return narrKey(ev);
+  if (spikesEl.classList.contains("on")) return spikesKey(ev);
   const s = byId.get(order[cur]);
   const k = keyOf(ev);
   if (k === "?") return void helpEl.classList.add("on");
@@ -517,6 +573,17 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "C":
       ev.preventDefault();
       return void overallComment(false);
+    case "s": {
+      ev.preventDefault();
+      const q = await askReason(el(s.id)!, s.verdict === "spike" ? s.reason ?? "" : "", "spike: what needs to be found out before you can decide? (Enter to save, Esc to cancel)");
+      if (q === null) return focusCur();
+      apply([s.id], "spike", undefined, q || "needs research");
+      void refresh();
+      return nextPending();
+    }
+    case "S":
+      ev.preventDefault();
+      return openSpikes();
     case "r": {
       if (s.verdict === "pending") return toast("Decide first, then add a reason");
       ev.preventDefault();
@@ -595,6 +662,101 @@ async function doFinish(comment: string): Promise<void> {
   }
 }
 
+// ---------- spikes view ----------
+
+const spikesEl = $("spikes");
+let spikeSel = 0;
+
+function openSpikes(): void {
+  if (!state.spikes.length) return toast("No spikes. Press S on a statement that needs research.");
+  spikeSel = Math.max(0, state.spikes.findIndex((x) => x.id === order[cur]));
+  paintSpikes();
+  spikesEl.classList.add("on");
+}
+
+function paintSpikes(): void {
+  const label = { open: "open", claimed: "being researched", answered: "findings in" };
+  $("spikeList").innerHTML = state.spikes
+    .map((sp, i) => {
+      const who = sp.status === "claimed" ? ` by ${esc(sp.claim?.by ?? "")}` : sp.status === "answered" ? ` by ${esc(sp.findings?.by ?? "")}` : "";
+      const found = sp.findings && i === spikeSel ? `<div class="found">${esc(sp.findings.text)}</div>` : "";
+      return `<div class="spike${i === spikeSel ? " sel" : ""}" data-i="${i}">
+        <div class="q">? ${esc(sp.question || "needs research")}</div>
+        <div class="txt">${esc(sp.text)}</div>
+        <div class="muted"><span class="st-${sp.status}">${label[sp.status]}</span>${who} · ${sp.key}</div>${found}</div>`;
+    })
+    .join("");
+  $("spikeList").querySelectorAll<HTMLElement>(".spike").forEach((r) =>
+    r.addEventListener("click", () => {
+      spikeSel = Number(r.dataset.i);
+      paintSpikes();
+    }),
+  );
+  $("spikeList").querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+}
+
+function closeSpikes(): void {
+  spikesEl.classList.remove("on");
+  scrollEl.focus();
+}
+
+function jumpTo(id: string): void {
+  const i = order.indexOf(id);
+  if (i >= 0) cur = i;
+  closeSpikes();
+  focusCur();
+}
+
+async function spikesKey(ev: KeyboardEvent): Promise<void> {
+  ev.preventDefault();
+  const k = keyOf(ev);
+  const sp = state.spikes[spikeSel];
+  if (ev.key === "Escape" || k === "S") return closeSpikes();
+  if (ev.key === "ArrowDown" || k === "j") spikeSel = Math.min(state.spikes.length - 1, spikeSel + 1);
+  else if (ev.key === "ArrowUp" || k === "k") spikeSel = Math.max(0, spikeSel - 1);
+  else if (!sp) return;
+  else if (ev.key === "Enter") return jumpTo(sp.id);
+  else if (k === "p") {
+    const how = await backend.dispatch(sp);
+    toast(how === "sent" ? "Sent to the agent to research" : "Research brief copied. Paste it to any agent");
+  } else if (k === "a" || k === "d" || k === "x") {
+    // Decide right here, with the findings in view. X drops the spike back to pending.
+    const verdict: Verdict = k === "a" ? "approved" : k === "d" ? "declined" : "pending";
+    const reason = k === "d" && sp.findings ? `Per findings: ${sp.findings.text.split("\n")[0].slice(0, 160)}` : undefined;
+    apply([sp.id], verdict, undefined, reason);
+    state.spikes.splice(spikeSel, 1);
+    spikeSel = Math.min(spikeSel, state.spikes.length - 1);
+    toast(k === "a" ? "Approved" : k === "d" ? "Declined" : "Spike dropped");
+    if (!state.spikes.length) return closeSpikes();
+  } else if (k === "e") {
+    jumpTo(sp.id);
+    const st = byId.get(sp.id)!;
+    const text = await amendInPlace(st);
+    if (text !== null) apply([st.id], "amended", text, sp.findings ? "Amended after research" : undefined);
+    return focusCur();
+  } else return;
+  paintSpikes();
+}
+
+/** Pick up findings and claims that agents add while the page is open. */
+async function refresh(): Promise<void> {
+  try {
+    const fresh = await backend.load();
+    state.spikes = fresh.spikes ?? [];
+    for (const f of fresh.statements) {
+      const s = byId.get(f.id);
+      if (!s || (s.findings?.at ?? "") === (f.findings?.at ?? "")) continue;
+      s.findings = f.findings;
+      rerender(s.id);
+      if (f.findings && s.verdict === "spike") toast(`Findings in for: ${s.raw.slice(0, 60)}…`);
+    }
+    if (spikesEl.classList.contains("on")) paintSpikes();
+    bar();
+  } catch {
+    /* offline for a moment: try again on the next tick */
+  }
+}
+
 // ---------- narratives overview ----------
 
 let narrSel = 0;
@@ -659,12 +821,17 @@ async function boot(): Promise<void> {
   const flat = (ps: Piece[]): string[] => ps.flatMap((p) => (p.kind === "stmt" ? [p.id] : p.kind === "table" ? flat(p.parts) : []));
   order = flat(state.pieces);
   document.title = `${state.file} · mrgn`;
-  const firstPending = order.findIndex((id) => byId.get(id)!.verdict === "pending");
+  state.spikes ??= [];
+  const firstPending = order.findIndex((id) => byId.get(id)!.verdict === "pending" || (byId.get(id)!.verdict === "spike" && !!byId.get(id)!.findings));
   const resume = state.cursor ? order.indexOf(state.cursor) : -1;
   cur = resume >= 0 ? resume : firstPending >= 0 ? firstPending : 0;
   render();
   scrollEl.focus();
   document.addEventListener("keydown", (e) => void onKey(e));
+  // While spikes are open, check for findings from agents every few seconds.
+  setInterval(() => {
+    if (!state.finished && !editing && state.spikes.some((x) => x.status !== "answered")) void refresh();
+  }, 4000);
   docEl.addEventListener("click", (e) => {
     const t = (e.target as HTMLElement).closest(".st") as HTMLElement | null;
     if (!t || editing) return;

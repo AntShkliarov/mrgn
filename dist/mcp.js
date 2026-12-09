@@ -8,6 +8,7 @@ import { segment } from "./core/segment.js";
 import { readFileSync } from "node:fs";
 import { ReviewHttp, openBrowser, uiHtml } from "./http.js";
 import { enqueue, readQueue, pendingCount } from "./core/queue.js";
+import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 const UI_URI = `ui://${APP_NAME}/review.html`;
 const UI_MIME = "text/html;profile=mcp-app";
 const UI_EXTENSION = "io.modelcontextprotocol/ui";
@@ -16,6 +17,7 @@ Workflow:
 1. Optional: call ${APP_NAME}_segment to list statements, then tag them with narratives (the line of argument each one serves) and pass them to ${APP_NAME}_open.
 2. Call ${APP_NAME}_open with the file path. In hosts with MCP Apps the review appears inline; otherwise give the person the returned URL (a browser tab is opened on this machine).
 3. Call ${APP_NAME}_result with wait_seconds to block until the person finishes (repeat while outcome is "incomplete" and status is "in_review").
+Spikes: the person can mark a statement as a spike (needs research). The result's "spikes" list holds the questions; ${APP_NAME}_spikes lists them (self-contained, with keys and optional briefs) so you can dispatch one sub-agent per spike; each claims it with ${APP_NAME}_spike_claim and reports with ${APP_NAME}_spike_findings, which re-queues the document for the person.
 Not urgent? ${APP_NAME}_queue_add puts files in the person's review queue instead; check back with ${APP_NAME}_queue_list or ${APP_NAME}_result.
 4. Act on the result: read the overall comment and the notes first (they say where to take the document next), then drop declined statements, use amendment text for amended ones, treat reasons as instructions. The file already holds CriticMarkup; ${APP_NAME}_finalize writes clean Markdown.
 Never decide verdicts on the person's behalf.`;
@@ -124,6 +126,42 @@ export async function runMcp() {
         const items = readQueue();
         return text(JSON.stringify(items, null, 1), { items });
     });
+    server.registerTool(`${APP_NAME}_spikes`, {
+        title: "List spikes",
+        description: "List spikes: statements the person marked for research before deciding. Each spike is self-contained (statement, surrounding sentences, section, question, status, findings) and has a key, so you can hand one to a sub-agent. Without a path, lists spikes across every document reviewed on this machine. Set brief to get a ready-to-send research task per spike.",
+        inputSchema: {
+            path: z.string().optional().describe("One Markdown file; omit for all documents"),
+            status: z.enum(["open", "claimed", "answered"]).optional().describe("Only spikes in this state; 'open' is work nobody has picked up"),
+            brief: z.boolean().optional().describe("Include a self-contained research brief for each spike"),
+        },
+    }, async ({ path, status, brief: withBrief }) => {
+        const spikes = listSpikes(path, status).map((s) => (withBrief ? { ...s, brief: brief(s) } : s));
+        return text(spikes.length ? JSON.stringify(spikes, null, 1) : "No open spikes.", { spikes });
+    });
+    server.registerTool(`${APP_NAME}_spike_claim`, {
+        title: "Claim a spike",
+        description: "Mark a spike as being researched by you, so parallel agents do not duplicate it. Fails if someone else holds it unless force is set.",
+        inputSchema: { key: z.string(), by: z.string().describe("Your agent name"), force: z.boolean().optional() },
+    }, async ({ key, by, force }) => {
+        const sp = findSpike(key);
+        const live = byPath.get(sp.file);
+        const r = claimSpike(key, by, force, live && !live.finished ? live : undefined);
+        return text(`Claimed ${key} for ${by}.`, r);
+    });
+    server.registerTool(`${APP_NAME}_spike_findings`, {
+        title: "Attach findings to a spike",
+        description: "Attach what you found while researching a spike: a direct answer, the evidence with sources, and your confidence. The spike stays open for the person to decide; the document goes back into their review queue with your findings next to the statement.",
+        inputSchema: {
+            key: z.string().describe("Spike key from mrgn_spikes"),
+            findings: z.string().describe("What you found, with sources"),
+            by: z.string().optional().describe("Your agent name. Default: agent"),
+        },
+    }, async ({ key, findings, by }) => {
+        const sp = findSpike(key);
+        const live = byPath.get(sp.file);
+        const r = attachFindings({ key }, findings, by ?? "agent", live && !live.finished ? live : undefined);
+        return text(`Findings attached to ${key}. ${sp.file} is back in the review queue.`, r);
+    });
     // Tools below are for the inline UI only; the model does not see them.
     const appOnly = { ui: { resourceUri: UI_URI, visibility: ["app"] } };
     server.registerTool(`${APP_NAME}_ui_state`, { description: "UI only: full state of a review session.", inputSchema: { session_id: z.string() }, _meta: appOnly }, async ({ session_id }) => {
@@ -135,7 +173,7 @@ export async function runMcp() {
         inputSchema: {
             session_id: z.string(),
             ids: z.array(z.string()),
-            verdict: z.enum(["pending", "approved", "declined", "amended"]),
+            verdict: z.enum(["pending", "approved", "declined", "amended", "spike"]),
             amendment: z.string().optional(),
             reason: z.string().optional(),
         },

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import type { ReviewSession } from "./core/session.js";
-import type { Verdict } from "./core/ledger.js";
+import { VERDICTS } from "./core/ledger.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -16,7 +16,6 @@ export function uiHtml(): string {
   return uiCache;
 }
 
-const VERDICTS: Verdict[] = ["pending", "approved", "declined", "amended"];
 
 function body(req: IncomingMessage): Promise<any> {
   return new Promise((res, rej) => {
