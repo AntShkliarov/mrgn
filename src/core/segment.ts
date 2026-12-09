@@ -16,11 +16,50 @@ export interface Statement {
   line: number;
   headingPath: string[];
   /** Kind of block the statement sits in. */
-  block: "paragraph" | "list" | "quote" | "code";
+  block: "paragraph" | "list" | "quote" | "code" | "row";
+  /** Index into Segmented.tables for a table row. */
+  table?: number;
 }
 
-/** The whole document as an ordered list of pieces: non-reviewable text and statements. */
-export type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string };
+/** The whole document as an ordered list of pieces: non-reviewable text, statements and tables. */
+export type Piece =
+  | { kind: "text"; text: string }
+  | { kind: "stmt"; id: string }
+  /** A GFM table: parts[0] is the header and delimiter rows as text, then body rows and the text between them. */
+  | { kind: "table"; parts: Piece[] };
+
+/** Content ranges of each cell in one table row, relative to the row. */
+export function cellRanges(row: string): Range[] {
+  const out: Range[] = [];
+  let i = 0;
+  while (i < row.length && /[ \t]/.test(row[i])) i++;
+  if (row[i] === "|") i++;
+  let start = i;
+  let inCode = false;
+  const push = (end: number) => {
+    let s = start;
+    let e = end;
+    while (s < e && /\s/.test(row[s])) s++;
+    while (e > s && /\s/.test(row[e - 1])) e--;
+    out.push({ start: s, end: e });
+  };
+  for (; i < row.length; i++) {
+    const c = row[i];
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "`") inCode = !inCode;
+    if (c === "|" && !inCode) {
+      push(i);
+      start = i + 1;
+    }
+  }
+  // Text after the last pipe is a cell only when the row has no closing pipe.
+  const tail = row.slice(start);
+  if (tail.trim()) push(row.length);
+  return out;
+}
 
 export interface Segmented {
   source: string;
@@ -29,7 +68,7 @@ export interface Segmented {
   pieces: Piece[];
 }
 
-interface Range {
+export interface Range {
   start: number;
   end: number;
 }
@@ -124,7 +163,8 @@ export function segment(source: string): Segmented {
   const body = source.slice(fm);
   const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }) as unknown as MdNode;
 
-  const ranges: (Range & { headingPath: string[]; block: Statement["block"] })[] = [];
+  const ranges: (Range & { headingPath: string[]; block: Statement["block"]; table?: number })[] = [];
+  const tables: Range[] = [];
   const pathNow = () => headingStack.filter((h) => h !== undefined);
   const headingStack: string[] = [];
 
@@ -154,8 +194,23 @@ export function segment(source: string): Segmented {
       if (s !== undefined && e !== undefined && body.slice(s, e).trim()) ranges.push({ start: fm + s, end: fm + e, headingPath: [...pathNow()], block: "code" });
       return;
     }
-    // Tables, HTML, math, definitions and thematic breaks are not reviewed.
-    if (["table", "html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type)) return;
+    // A table: the header stays context, each body row is one item.
+    if (n.type === "table") {
+      const rows = (n.children ?? []).slice(1);
+      const ts = n.position?.start.offset;
+      const te = n.position?.end.offset;
+      if (!rows.length || ts === undefined || te === undefined) return;
+      const t = tables.push({ start: fm + ts, end: fm + te }) - 1;
+      for (const r of rows) {
+        const s = r.position?.start.offset;
+        const e = r.position?.end.offset;
+        if (s !== undefined && e !== undefined && /\p{L}|\p{N}/u.test(body.slice(s, e)))
+          ranges.push({ start: fm + s, end: fm + e, headingPath: [...pathNow()], block: "row", table: t });
+      }
+      return;
+    }
+    // HTML, math, definitions and thematic breaks are not reviewed.
+    if (["html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type)) return;
     const next: Statement["block"] = n.type === "blockquote" ? "quote" : n.type === "listItem" ? "list" : ctx;
     for (const c of n.children ?? []) visit(c, next);
   };
@@ -178,7 +233,8 @@ export function segment(source: string): Segmented {
   const seen = new Map<string, number>();
   const statements: Statement[] = ranges.map((r) => {
     const raw = source.slice(r.start, r.end);
-    const text = r.block === "code" ? raw.trim() : normalize(raw);
+    const text =
+      r.block === "code" ? raw.trim() : r.block === "row" ? cellRanges(raw).map((c) => normalize(raw.slice(c.start, c.end))).join(" | ") : normalize(raw);
     const base = "s" + fnv1a(text);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
@@ -191,17 +247,40 @@ export function segment(source: string): Segmented {
       line: lineOf(r.start),
       headingPath: r.headingPath,
       block: r.block,
+      table: r.table,
     };
   });
 
   const pieces: Piece[] = [];
   let pos = 0;
-  for (const st of statements) {
-    if (st.start > pos) pieces.push({ kind: "text", text: source.slice(pos, st.start) });
-    pieces.push({ kind: "stmt", id: st.id });
-    pos = st.end;
+  let i = 0;
+  const emitText = (into: Piece[], from: number, to: number) => {
+    if (to > from) into.push({ kind: "text", text: source.slice(from, to) });
+  };
+  while (i < statements.length) {
+    const st = statements[i];
+    if (st.table === undefined) {
+      emitText(pieces, pos, st.start);
+      pieces.push({ kind: "stmt", id: st.id });
+      pos = st.end;
+      i++;
+      continue;
+    }
+    const t = tables[st.table];
+    emitText(pieces, pos, t.start);
+    const parts: Piece[] = [];
+    let p = t.start;
+    while (i < statements.length && statements[i].table === st.table) {
+      emitText(parts, p, statements[i].start);
+      parts.push({ kind: "stmt", id: statements[i].id });
+      p = statements[i].end;
+      i++;
+    }
+    emitText(parts, p, t.end);
+    pieces.push({ kind: "table", parts });
+    pos = t.end;
   }
-  if (pos < source.length) pieces.push({ kind: "text", text: source.slice(pos) });
+  emitText(pieces, pos, source.length);
 
   return { source, sourceHash: hashText(source), statements, pieces };
 }

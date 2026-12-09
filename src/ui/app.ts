@@ -12,7 +12,7 @@ interface St {
   amendment?: string;
   reason?: string;
 }
-type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string };
+type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
 interface State {
   sessionId: string;
   file: string;
@@ -134,7 +134,49 @@ function contextText(t: string): string {
   return esc(t).replace(/^(#{1,6} .*)$/gm, '<span class="h">$1</span>');
 }
 
+/** Split a Markdown table row into cell contents. */
+function cells(row: string): string[] {
+  let r = row.trim();
+  if (r.startsWith("|")) r = r.slice(1);
+  if (r.endsWith("|") && !r.endsWith("\\|")) r = r.slice(0, -1);
+  const out: string[] = [];
+  let cur = "";
+  let code = false;
+  for (let i = 0; i < r.length; i++) {
+    const c = r[i];
+    if (c === "\\" && i + 1 < r.length) {
+      cur += c + r[++i];
+      continue;
+    }
+    if (c === "`") code = !code;
+    if (c === "|" && !code) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function rowHtml(s: St): string {
+  const old = cells(s.raw);
+  const neu = s.verdict === "amended" && s.amendment !== undefined ? (s.amendment.includes("|") ? cells(s.amendment) : [s.amendment.trim()]) : undefined;
+  const align = tableAlign.get(s.id) ?? [];
+  const n = Math.max(align.length, old.length, neu?.length ?? 0);
+  const tds: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const o = old[i] ?? "";
+    const w = neu?.[i] ?? (neu ? "" : o);
+    tds.push(neu && o !== w ? `<span class="old">${inline(o)}</span>${o && w ? " " : ""}<span class="new">${inline(w)}</span>` : inline(o));
+  }
+  const why = s.reason ? ` <span class="why">(${esc(s.reason)})</span>` : "";
+  return tds.map((t, i) => `<td style="text-align:${align[i] ?? "left"}"><span class="c">${t}</span>${i === n - 1 ? why : ""}</td>`).join("");
+}
+
+const tableAlign = new Map<string, string[]>();
+
 function stmtHtml(s: St): string {
+  if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
     const why = s.reason ? `\n<span class="why">(${esc(s.reason)})</span>` : "";
     if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
@@ -145,11 +187,34 @@ function stmtHtml(s: St): string {
   return inline(s.raw) + why;
 }
 
+function tableHtml(parts: Piece[]): string {
+  const head = parts[0]?.kind === "text" ? parts[0].text : "";
+  const [headerLine = "", delimLine = ""] = head.split("\n");
+  const align = cells(delimLine).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left"));
+  const th = cells(headerLine).map((c, i) => `<th style="text-align:${align[i] ?? "left"}">${inline(c)}</th>`);
+  const rows: string[] = [];
+  for (const p of parts) {
+    if (p.kind !== "stmt") continue;
+    const s = byId.get(p.id)!;
+    tableAlign.set(s.id, cells(headerLine).map((_, i) => align[i] ?? "left"));
+    rows.push(`<tr class="st ${s.verdict}" data-id="${s.id}">${rowHtml(s)}</tr>`);
+  }
+  return `<table class="md"><thead class="ctx"><tr>${th.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+}
+
 function render(): void {
   const html: string[] = [];
-  for (const p of state.pieces) {
-    if (p.kind === "text") html.push(`<span class="ctx">${contextText(p.text)}</span>`);
-    else {
+  const pieces = state.pieces;
+  for (let k = 0; k < pieces.length; k++) {
+    const p = pieces[k];
+    if (p.kind === "table") html.push(tableHtml(p.parts));
+    else if (p.kind === "text") {
+      // A table is a block: drop the line breaks that touch it.
+      let t = p.text;
+      if (pieces[k + 1]?.kind === "table") t = t.replace(/\n[ \t]*$/, "");
+      if (pieces[k - 1]?.kind === "table") t = t.replace(/^\n/, "");
+      html.push(`<span class="ctx">${contextText(t)}</span>`);
+    } else {
       const s = byId.get(p.id)!;
       html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}" data-id="${s.id}">${stmtHtml(s)}</span>`);
     }
@@ -169,6 +234,7 @@ function rerender(id: string): void {
   const e = el(id);
   if (!e) return;
   e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}`;
+  if (s.block === "row") return void (e.innerHTML = rowHtml(s));
   e.innerHTML = stmtHtml(s);
 }
 
@@ -258,6 +324,21 @@ function move(d: number): void {
   focusCur();
 }
 
+/** Put an editor right after a statement; inside a table it gets its own full-width row. */
+function placeAfter(anchor: HTMLElement, node: HTMLElement): () => void {
+  if (anchor.tagName === "TR") {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = anchor.children.length || 1;
+    td.appendChild(node);
+    tr.appendChild(td);
+    anchor.after(tr);
+    return () => tr.remove();
+  }
+  anchor.after(node);
+  return () => node.remove();
+}
+
 /** Inline one-line prompt for a reason, placed right after the statement. */
 function askReason(anchor: HTMLElement, initial = ""): Promise<string | null> {
   editing = true;
@@ -266,13 +347,13 @@ function askReason(anchor: HTMLElement, initial = ""): Promise<string | null> {
     inp.className = "reason";
     inp.placeholder = "reason, optional (Enter to save, Esc to skip)";
     inp.value = initial;
-    anchor.after(inp);
+    const remove = placeAfter(anchor, inp);
     inp.focus();
     let closed = false;
     const done = (v: string | null) => {
       if (closed) return;
       closed = true;
-      inp.remove();
+      remove();
       editing = false;
       scrollEl.focus();
       res(v);
@@ -294,7 +375,7 @@ function amendInPlace(s: St): Promise<string | null> {
     ta.className = "edit";
     ta.value = s.amendment ?? s.raw;
     e.style.display = "none";
-    e.after(ta);
+    const remove = placeAfter(e, ta);
     const fit = () => {
       ta.style.height = "auto";
       ta.style.height = ta.scrollHeight + "px";
@@ -304,7 +385,7 @@ function amendInPlace(s: St): Promise<string | null> {
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
     const done = (v: string | null) => {
-      ta.remove();
+      remove();
       e.style.display = "";
       editing = false;
       scrollEl.focus();
@@ -492,7 +573,8 @@ async function boot(): Promise<void> {
   backend = b?.api ? httpBackend(b.api) : await mcpBackend();
   state = await backend.load();
   byId = new Map(state.statements.map((s) => [s.id, s]));
-  order = state.pieces.filter((p): p is { kind: "stmt"; id: string } => p.kind === "stmt").map((p) => p.id);
+  const flat = (ps: Piece[]): string[] => ps.flatMap((p) => (p.kind === "stmt" ? [p.id] : p.kind === "table" ? flat(p.parts) : []));
+  order = flat(state.pieces);
   document.title = `${state.file} · mrgn`;
   const firstPending = order.findIndex((id) => byId.get(id)!.verdict === "pending");
   cur = firstPending >= 0 ? firstPending : 0;

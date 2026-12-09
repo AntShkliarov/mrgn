@@ -15,7 +15,8 @@ test("segments prose and skips code, tables and front matter", () => {
   const texts = seg.statements.map((s) => s.text);
   assert.ok(texts.includes("The European market for review tooling is saturated."));
   assert.ok(seg.statements.some((s) => s.block === "code" && s.text.includes("console.log")), "code block is one item");
-  assert.ok(!texts.some((t) => t.includes("Tables are skipped") || t.includes("title:")));
+  assert.ok(!texts.some((t) => t.includes("Claim | Share") || t.includes("title:")), "header and front matter are not items");
+  assert.ok(texts.includes("Acme leads the market | 60% | Gartner 2021"), "table rows are items");
   assert.ok(texts.some((t) => t.startsWith("Segmentation may split") && t.endsWith("U.S. policy.")), "abbreviations stay in one sentence");
   assert.ok(texts.includes("See [the spec](https://example.com/spec. v2) for details."), "never splits inside a link");
   const ids = new Set(seg.statements.map((s) => s.id));
@@ -109,4 +110,20 @@ test("code blocks are one reviewable item; marks keep fences on their own lines"
   const amended = renderCritic(seg, { [code.id]: { verdict: "amended", amendment: "```sh\nnpm run build\n```" } });
   assert.equal(rejectAll(amended), src);
   assert.equal(acceptAll(amended), "Intro line.\n\n```sh\nnpm run build\n```\n\nOutro line.\n");
+});
+
+test("table rows: marks go inside cells, the table stays valid, accept drops declined rows", () => {
+  const src = "Intro.\n\n| Claim | Share |\n|---|---:|\n| Acme leads | 60% |\n| Beta follows | 25% |\n\nEnd.\n";
+  const seg = segment(src);
+  const rows = seg.statements.filter((s) => s.block === "row");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].text, "Acme leads | 60%");
+  assert.equal(renderCritic(seg, {}), src);
+  const marked = renderCritic(seg, {
+    [rows[0].id]: { verdict: "amended", amendment: "| Acme leads | 55% |", reason: "2024 data" },
+    [rows[1].id]: { verdict: "declined", reason: "unsourced" },
+  });
+  assert.equal(marked, "Intro.\n\n| Claim | Share |\n|---|---:|\n| Acme leads | {~~60%~>55%~~}{>>2024 data<<} |\n| {--Beta follows--} | {--25%--}{>>unsourced<<} |\n\nEnd.\n");
+  assert.equal(rejectAll(marked), src);
+  assert.equal(acceptAll(marked), "Intro.\n\n| Claim | Share |\n|---|---:|\n| Acme leads | 55% |\n\nEnd.\n");
 });

@@ -1,4 +1,4 @@
-import type { Segmented } from "./segment.js";
+import { cellRanges, type Segmented, type Piece, type Statement } from "./segment.js";
 import type { Decision } from "./ledger.js";
 
 /** Reason text cannot contain the closing token of a CriticMarkup comment. */
@@ -17,24 +17,57 @@ function comment(reason?: string): string {
  */
 export function renderCritic(seg: Segmented, decisions: Record<string, Decision | undefined>): string {
   const byId = new Map(seg.statements.map((s) => [s.id, s]));
-  let out = "";
-  for (const p of seg.pieces) {
-    if (p.kind === "text") {
-      out += p.text;
-      continue;
-    }
-    const st = byId.get(p.id)!;
-    const d = decisions[p.id];
-    if (st.block === "code") {
-      // Fences keep their own lines: the marks sit on the lines around them.
-      if (d?.verdict === "declined") out += `{--\n${st.raw}\n--}${comment(d.reason)}`;
-      else if (d?.verdict === "amended" && d.amendment !== undefined) out += `{~~\n${st.raw}\n~>\n${d.amendment}\n~~}${comment(d.reason)}`;
-      else out += st.raw;
-    } else if (d?.verdict === "declined") out += `{--${st.raw}--}${comment(d.reason)}`;
-    else if (d?.verdict === "amended" && d.amendment !== undefined) out += `{~~${st.raw}~>${d.amendment}~~}${comment(d.reason)}`;
-    else out += st.raw;
+  const walk = (pieces: Piece[]): string =>
+    pieces
+      .map((p) => (p.kind === "text" ? p.text : p.kind === "table" ? walk(p.parts) : renderOne(byId.get(p.id)!, decisions[p.id])))
+      .join("");
+  return walk(seg.pieces);
+}
+
+function renderOne(st: Statement, d: Decision | undefined): string {
+  if (!d || d.verdict === "approved" || d.verdict === "pending") return st.raw;
+  if (d.verdict === "amended" && d.amendment === undefined) return st.raw;
+  if (st.block === "row") return renderRow(st.raw, d);
+  if (st.block === "code") {
+    // Fences keep their own lines: the marks sit on the lines around them.
+    if (d.verdict === "declined") return `{--\n${st.raw}\n--}${comment(d.reason)}`;
+    return `{~~\n${st.raw}\n~>\n${d.amendment}\n~~}${comment(d.reason)}`;
   }
-  return out;
+  if (d.verdict === "declined") return `{--${st.raw}--}${comment(d.reason)}`;
+  return `{~~${st.raw}~>${d.amendment}~~}${comment(d.reason)}`;
+}
+
+/** Marks go inside the cells so the row stays a valid table row. */
+function renderRow(raw: string, d: Decision): string {
+  const cells = cellRanges(raw);
+  const marks: string[] = [];
+  if (d.verdict === "declined") {
+    for (const c of cells) marks.push(c.end > c.start ? `{--${raw.slice(c.start, c.end)}--}` : "");
+  } else {
+    const next = d.amendment!.includes("|") ? cellRanges(d.amendment!).map((c) => d.amendment!.slice(c.start, c.end)) : [d.amendment!.trim()];
+    cells.forEach((c, i) => {
+      const old = raw.slice(c.start, c.end);
+      const neu = next[i] ?? "";
+      marks.push(old === neu ? old : !old ? `{++${neu}++}` : !neu ? `{--${old}--}` : `{~~${old}~>${neu}~~}`);
+    });
+    // Extra cells in the amendment are added to the last cell.
+    const extra = next.slice(cells.length).filter(Boolean).join(" ");
+    if (extra && marks.length) marks[marks.length - 1] += `{++ ${extra}++}`;
+  }
+  // Reason goes in the last non-empty cell.
+  for (let i = marks.length - 1; i >= 0; i--) {
+    if (marks[i]) {
+      marks[i] += comment(d.reason);
+      break;
+    }
+  }
+  let out = "";
+  let pos = 0;
+  cells.forEach((c, i) => {
+    out += raw.slice(pos, c.start) + marks[i];
+    pos = c.end;
+  });
+  return out + raw.slice(pos);
 }
 
 const SUB = /\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g;
@@ -67,7 +100,8 @@ export function acceptAll(md: string): string {
     const next = whole[off + m.length];
     return prev !== undefined && prev !== "\n" && next !== undefined && next !== "\n" && !/^[.,;:!?)]/.test(next) ? " " : "";
   });
-  // Drop lines and list items left empty by deletions.
+  // Drop lines, list items and table rows left empty by deletions.
+  out = out.replace(/^[ \t]*\|(?:[ \t]*\|)+[ \t]*$\n?/gm, "");
   out = out.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]*$\n?/gm, "").replace(/^[ \t]*>[ \t]*$\n(?=[ \t]*>[ \t]*$)/gm, "");
   return out.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n");
 }

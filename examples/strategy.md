@@ -24,8 +24,10 @@ The European market for review tooling is saturated. Incumbents such as Acme hol
 console.log("hi");
 ```
 
-| Claim | Source |
-|-------|--------|
-| Tables are skipped. | n/a |
+| Claim | Share | Source |
+|-------|------:|--------|
+| Acme leads the market | 60% | Gartner 2021 |
+| Two challengers follow | 25% | Our estimate |
+| The rest is fragmented | 15% | n/a |
 
 Final thought: **ship the MVP** this week. Then iterate.
