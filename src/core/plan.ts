@@ -104,6 +104,22 @@ export function compareRounds(prior: LedgerEntry[], now: { id: string; text: str
     }
     return top;
   };
+  // An amendment the agent used word for word is the person's own text: it arrives approved, like a
+  // kept statement, and is not counted as new. It may span several statements of the new plan.
+  const verbatim = (amendment: string): string[] | undefined => {
+    const want = squash(amendment);
+    for (let i = 0; i < fresh.length; i++) {
+      const run: string[] = [];
+      let text = "";
+      for (let j = i; j < fresh.length && text.length < want.length; j++) {
+        text = text ? `${text} ${squash(fresh[j].text)}` : squash(fresh[j].text);
+        run.push(fresh[j].id);
+        if (text === want) return run;
+      }
+    }
+    return undefined;
+  };
+  const accepted: string[] = [];
   const feedback: RoundItem[] = [];
   for (const e of prior) {
     if (e.verdict !== "declined" && e.verdict !== "amended" && e.verdict !== "spike") continue;
@@ -111,6 +127,10 @@ export function compareRounds(prior: LedgerEntry[], now: { id: string; text: str
     if (nowIds.has(e.id)) {
       item.status = "ignored";
       item.now = e.id;
+    } else if (e.verdict === "amended" && verbatim(e.amendment ?? "")) {
+      const run = verbatim(e.amendment ?? "")!;
+      accepted.push(...run);
+      item.now = run[0];
     } else if (e.verdict === "amended") {
       const hit = best(e.amendment ?? "", fresh);
       const near = best(e.text, fresh);
@@ -130,12 +150,13 @@ export function compareRounds(prior: LedgerEntry[], now: { id: string; text: str
       if (near && near.score >= 0.6) {
         item.status = "changed";
         item.now = near.id;
-      }
+      } else if (near && near.score >= 0.3) item.now = near.id; // likely what replaced it: one Enter away
+
     }
     feedback.push(item);
   }
-  const kept = now.filter((s) => prior.some((e) => e.id === s.id && e.verdict === "approved")).map((s) => s.id);
-  return { n, changed, kept, feedback, lastComment };
+  const kept = now.filter((s) => prior.some((e) => e.id === s.id && e.verdict === "approved")).map((s) => s.id).concat(accepted);
+  return { n, changed: changed.filter((id) => !accepted.includes(id)), kept, feedback, lastComment };
 }
 
 /**

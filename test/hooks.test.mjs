@@ -101,11 +101,14 @@ test("Claude Code hook: declines go back as a deny message; the revised plan ope
   assert.equal(by("Friday").status, "honoured");
   assert.equal(by("Friday").now, find(st, "5% of customers"));
   assert.equal(by("Redis").status, "ignored");
-  // Kept statements stay approved; the ignored decline and anything new wait for a verdict.
+  // Kept statements stay approved, and so does the amendment used word for word (it is the
+  // person's own text); the ignored decline and anything new wait for a verdict.
   const v = (t) => st.statements.find((s) => s.raw.includes(t)).verdict;
   assert.equal(v("token bucket"), "approved");
   assert.equal(v("Redis"), "pending");
-  assert.equal(v("5% of customers"), "pending");
+  assert.equal(v("5% of customers"), "approved");
+  assert.ok(st.round.kept.includes(find(st, "5% of customers")));
+  assert.ok(!st.round.changed.includes(find(st, "5% of customers")));
   assert.equal(v("unit test"), "pending");
   assert.ok(st.round.changed.includes(find(st, "unit test")));
   assert.ok(!st.round.changed.includes(find(st, "Redis")));
@@ -258,8 +261,12 @@ test("compareRounds: honoured, ignored and rewritten feedback", () => {
   assert.deepEqual(s["Deploy on Friday."], ["honoured", "c2"]);
   assert.deepEqual(s["Use three replicas for the API."], ["changed", "d2"]);
   assert.deepEqual(s["Write docs later."], ["changed", undefined]);
-  assert.deepEqual(r.kept, ["a"]);
-  assert.deepEqual(r.changed, ["c2", "d2", "f"]);
+  // "Deploy on Tuesday morning." is the amendment word for word: it is kept, not new.
+  assert.deepEqual(r.kept, ["a", "c2"]);
+  assert.deepEqual(r.changed, ["d2", "f"]);
+  // An amendment the agent reworded is not approved for the person.
+  const loose = compareRounds([{ id: "c", text: "Deploy on Friday.", verdict: "amended", amendment: "Deploy on Tuesday morning." }], [{ id: "x", text: "Deploy on Tuesday, in the morning." }], 2);
+  assert.deepEqual(loose.kept, []);
 });
 
 let chromium;
@@ -288,33 +295,93 @@ test("round 2 page: opens on what became of the feedback, Enter goes to it, kept
     const pg = await b.newPage();
     await pg.goto(base.replace("/api/s/", "/s/"));
     await pg.waitForSelector("#round.on");
-    const list = (await pg.innerText("#roundList")).replace(/\s+/g, " ");
-    assert.match(list, /2 statements new or rewritten, 3 kept from round 1/);
-    assert.match(list, /✗ ?declined Store counters in Redis\. · use Postgres ?still in the plan/);
+    const list = (await pg.innerText("#round")).replace(/\s+/g, " ");
+    assert.match(list, /1 statement new or rewritten, 4 kept from round 1/);
+    // What still needs you comes first, selected, with the same mark as the margin.
+    assert.match(list, /! ?declined Store counters in Redis\. · use Postgres ?still in the plan.*✓ ?amended/);
+    assert.equal(await pg.getAttribute("#roundList", "aria-activedescendant"), await pg.getAttribute("#roundList .row.sel", "id"));
     assert.match(list, /✓ ?amended Ship it to every customer on Friday\. → Roll out to 5%.* ?done/);
-    assert.match(await pg.textContent("#bar"), /round 2 · 2 new or changed/);
+    assert.match(await pg.textContent("#bar"), /round 2 · 1 new or changed/);
     // Enter on the ignored decline goes to the statement, still waiting for a verdict.
     await pg.keyboard.press("Enter");
     await pg.waitForSelector("#round.on", { state: "detached" });
     assert.match(await pg.textContent(".st.cur"), /Store counters in Redis/);
-    assert.equal(await pg.locator(".st.kept").count(), 3);
-    assert.equal(await pg.locator(".st.fresh").count(), 2);
-    assert.equal(await pg.locator("#gutter .fresh").count(), 2);
+    assert.equal(await pg.locator(".st.kept").count(), 4);
+    assert.equal(await pg.locator(".st.fresh").count(), 1);
+    assert.equal(await pg.locator("#gutter .fresh").count(), 1);
+    assert.match(await pg.getAttribute(".st.again", "aria-description"), /asked again/);
     assert.equal(await pg.locator("#gutter .again").count(), 1);
     await pg.keyboard.press("w");
     await pg.waitForSelector("#round.on");
     await pg.keyboard.press("Escape");
     await pg.waitForSelector("#round.on", { state: "detached" });
+    // The bar's round label reopens it too, with a mouse or a finger.
+    await pg.click("#bar .rnd");
+    await pg.waitForSelector("#round.on");
+    await pg.keyboard.press("Escape");
     // The rest is the usual review.
-    await pg.keyboard.press("a");
     await pg.keyboard.press("a");
     await pg.keyboard.press("a");
     await pg.waitForTimeout(300);
     assert.match(await pg.textContent("#bar"), /All reviewed/);
+    // Everything approved: the finish is an approval, and the end page says the agent goes ahead.
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    assert.match(await pg.textContent("#overallTitle"), /Approve the plan/);
+    await pg.keyboard.press("ControlOrMeta+Enter");
+    await pg.waitForSelector("#done.on");
+    const done = (await pg.innerText("#done")).replace(/\s+/g, " ");
+    assert.match(done, /Plan, round 2: approved/);
+    assert.match(done, /The agent goes ahead with the plan/);
   } finally {
     await b.close();
-    await api(base, "/finish", {});
+    await api(base, "/finish", {}).catch(() => {}); // already finished from the page
   }
   const r = await h.done;
   assert.equal(JSON.parse(r.out).hookSpecificOutput.decision.behavior, "allow");
+});
+
+test("plan finish says what happens: send it back with changes, not sent with statements pending", { skip: !chromium && "Playwright not installed" }, async () => {
+  const home = tmp();
+  const b = await chromium.launch();
+  try {
+    // Changes: the finish is "Send it back", and the end page names the next round.
+    let h = hook("claude", claude(PLAN1, join(tmp(), "a")), home);
+    let pg = await b.newPage();
+    await pg.goto((await h.url).replace("/api/s/", "/s/"));
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("d");
+    await pg.keyboard.press("Enter");
+    await pg.waitForTimeout(100);
+    const left = await pg.locator(".st.pending").count();
+    for (let i = 0; i < left; i++) await pg.keyboard.press("a");
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    assert.equal(await pg.textContent("#overallTitle"), "Send it back");
+    await pg.keyboard.press("ControlOrMeta+Enter");
+    await pg.waitForSelector("#done.on");
+    let done = (await pg.innerText("#done")).replace(/\s+/g, " ");
+    assert.match(done, /Plan, round 1: sent back/);
+    assert.match(done, /opens here as round 2/);
+    assert.equal(JSON.parse((await h.done).out).hookSpecificOutput.decision.behavior, "deny");
+
+    // Pending left: nothing is sent, and the page says so instead of claiming it was.
+    h = hook("claude", claude(PLAN1, join(tmp(), "b")), home);
+    pg = await b.newPage();
+    await pg.goto((await h.url).replace("/api/s/", "/s/"));
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("d");
+    await pg.keyboard.press("Enter");
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    assert.match(await pg.textContent("#overallLead"), /still pending: nothing goes to the agent/);
+    await pg.keyboard.press("ControlOrMeta+Enter");
+    await pg.waitForSelector("#done.on");
+    done = (await pg.innerText("#done")).replace(/\s+/g, " ");
+    assert.match(done, /Plan, round 1: not sent/);
+    assert.match(done, /The agent asks you in the terminal; your verdicts are kept for the next round/);
+    assert.equal((await h.done).out, "", "no decision: the agent asks in the terminal");
+  } finally {
+    await b.close();
+  }
 });

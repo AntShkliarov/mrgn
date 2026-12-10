@@ -23,7 +23,7 @@ Usage
   ${APP_NAME} mcp                        Run the MCP server on stdio
 
 Plan review hooks (Claude Code, Cursor)
-  ${APP_NAME} hook install <claude|cursor> [--project <dir>]
+  ${APP_NAME} hook install <claude|cursor> [--project <dir>] [--then <mode>]
                                        Review every plan in mrgn before the agent builds it;
                                        adds the hook to ~/.claude/settings.json or ~/.cursor/hooks.json
                                        (or the project's own settings with --project)
@@ -327,7 +327,10 @@ async function hookCmd(args) {
     if (sub === "install" || sub === "uninstall") {
         const agent = agentOf(maybe);
         const project = args.includes("--project") ? (arg(args, "--project") && !arg(args, "--project").startsWith("--") ? arg(args, "--project") : process.cwd()) : undefined;
-        const r = sub === "install" ? installHook(agent, { project }) : uninstallHook(agent, { project });
+        const then = arg(args, "--then");
+        if (then && agent !== "claude")
+            throw new Error("--then is for Claude Code only");
+        const r = sub === "install" ? installHook(agent, { project, command: then ? `mrgn hook ${agent} --then ${then}` : undefined }) : uninstallHook(agent, { project });
         const who = agent === "claude" ? "Claude Code" : "Cursor";
         process.stderr.write(sub === "install"
             ? r.changed

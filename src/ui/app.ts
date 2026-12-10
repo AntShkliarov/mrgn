@@ -336,6 +336,13 @@ function roundCls(id: string): string {
   return r.kept.includes(id) && byId.get(id)?.verdict === "approved" ? " kept" : "";
 }
 
+/** What a screen reader hears with a statement: its verdict, and in a later round what became of it. */
+function describe(id: string): string {
+  const v = VERDICT_WORD[byId.get(id)!.verdict];
+  const rc = roundCls(id);
+  return rc === " fresh" ? `new or rewritten, ${v}` : rc === " again" ? `asked again, the agent kept it, ${v}` : rc === " kept" ? `kept from the last round, ${v}` : v;
+}
+
 function stmtHtml(s: St): string {
   if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
@@ -358,7 +365,7 @@ function tableHtml(parts: Piece[]): string {
     if (p.kind !== "stmt") continue;
     const s = byId.get(p.id)!;
     tableAlign.set(s.id, cells(headerLine).map((_, i) => align[i] ?? "left"));
-    rows.push(`<tr class="st ${s.verdict}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${rowHtml(s)}</tr>`);
+    rows.push(`<tr class="st ${s.verdict}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${describe(s.id)}">${rowHtml(s)}</tr>`);
   }
   return `<table class="md"><thead class="ctx"><tr>${th.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
@@ -377,7 +384,7 @@ function render(): void {
       html.push(`<span class="ctx">${contextText(t)}</span>`);
     } else {
       const s = byId.get(p.id)!;
-      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${stmtHtml(s)}</span>`);
+      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${describe(s.id)}">${stmtHtml(s)}</span>`);
     }
   }
   docEl.innerHTML = html.join("");
@@ -441,7 +448,7 @@ function rerender(id: string): void {
   const s = byId.get(id)!;
   const e = el(id);
   if (!e) return;
-  e.setAttribute("aria-description", VERDICT_WORD[s.verdict]);
+  e.setAttribute("aria-description", describe(id));
   e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(id)}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
   gutter();
   if (s.block === "row") return void (e.innerHTML = rowHtml(s));
@@ -1162,17 +1169,24 @@ function overallComment(finishing: boolean): Promise<void> {
   editing = true;
   const box = $("overall");
   const ta = $<HTMLTextAreaElement>("overallText");
-  $("overallTitle").textContent = finishing ? "Finish the review" : "Overall comment";
+  // A plan goes back to the agent that wrote it: the action says what it does.
+  const plan = finishing && state.round ? planAction() : undefined;
+  $("overallTitle").textContent = plan?.title ?? (finishing ? "Finish the review" : "Overall comment");
   $("overallSummary").innerHTML = finishing ? finishSummaryHtml() : "";
   toastEl.classList.remove("on");
   $("overallLead").textContent = finishing ? "Overall comment, optional: what should happen next with this document? The agent reads it first." : "What should happen next with this document? Optional; the agent reads it first.";
-  $("overallHint").textContent = finishing ? `${MOD}Enter finishes the review · Enter new line · Esc back to the review` : `${MOD}Enter saves · Enter new line · Esc cancels`;
+  $("overallHint").textContent = plan
+    ? `${MOD}Enter ${plan.verb} · Enter new line · Esc back to the review`
+    : finishing
+      ? `${MOD}Enter finishes the review · Enter new line · Esc back to the review`
+      : `${MOD}Enter saves · Enter new line · Esc cancels`;
+  if (plan?.lead) $("overallLead").textContent = plan.lead;
   // Touch: the same two keys as buttons.
   const press = (init: KeyboardEventInit) => (ev: Event) => {
     ev.preventDefault();
     ta.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
   };
-  $("overallOk").textContent = finishing ? "Finish the review" : "Save";
+  $("overallOk").textContent = plan?.title ?? (finishing ? "Finish the review" : "Save");
   $("overallBack").textContent = finishing ? "Back to the review" : "Cancel";
   $("overallOk").onpointerdown = press({ key: "Enter", ctrlKey: true, metaKey: true });
   $("overallBack").onpointerdown = press({ key: "Escape" });
@@ -1223,6 +1237,14 @@ async function doFinish(comment: string): Promise<void> {
 
 // ---------- the end of a review ----------
 
+/** The finish of a plan review is a choice: let the agent build, or send the plan back. */
+function planAction(): { title: string; verb: string; lead?: string } {
+  const s = summary();
+  if (s.pending) return { title: "Finish the review", verb: "finishes the review", lead: `${count(s.pending, "statement")} still pending: nothing goes to the agent until every statement has a verdict. Your verdicts are kept for the next round.` };
+  if (!s.declined && !s.amended && !s.spike) return { title: "Approve the plan", verb: "approves the plan", lead: "The agent goes ahead with the plan. An approval carries no message, so a comment here stays in mrgn." };
+  return { title: "Send it back", verb: "sends it back" };
+}
+
 /** One mark per statement in document order, in CriticMarkup's spirit: = kept, - declined, ~ amended. */
 const MARK: Record<Verdict, string> = { approved: "=", declined: "-", amended: "~", spike: "?", pending: "." };
 
@@ -1237,23 +1259,34 @@ async function showDone(how: "sent" | "saved"): Promise<void> {
     return `<span class="muted">${esc(p.slice(0, i))}</span>${esc(p.slice(i))}`;
   };
   const ledger = state.ledgerPath ?? state.path.replace(/(\.md|\.markdown)?$/i, ".mrgn.json");
-  $("doneTitle").textContent = `${state.file} is reviewed`;
+  const s0 = summary();
+  const planOutcome = !state.round ? undefined : s0.pending ? "unsent" : !s0.declined && !s0.amended && !s0.spike ? "approved" : "sent";
+  $("doneTitle").textContent = state.round ? `Plan, round ${state.round.n}: ${planOutcome === "approved" ? "approved" : planOutcome === "sent" ? "sent back" : "not sent"}` : `${state.file} is reviewed`;
   $("doneTally").innerHTML = tallyHtml();
   $("doneStrip").innerHTML = order.map((id) => byId.get(id)!.verdict).map((v) => `<span class="${v}">${MARK[v]}</span>`).join("");
-  const who = state.round
-    ? "Sent back to the agent that wrote the plan."
-    : backend.mode === "mcp"
+  const who = planOutcome === "approved"
+    ? "The agent goes ahead with the plan."
+    : planOutcome === "sent"
+      ? `The agent has your verdicts and revises the plan; the new version opens here as round ${state.round!.n + 1}.`
+      : planOutcome === "unsent"
+        ? `Nothing was sent: ${count(s0.pending, "statement")} had no verdict. The agent asks you in the terminal; your verdicts are kept for the next round.`
+        : backend.mode === "mcp"
       ? how === "sent"
         ? "Sent to the agent in this chat."
         : "The agent reads it with mrgn_result."
       : queue
         ? "The queue run prints every result when it ends."
         : "The mrgn command that opened this review has printed the result.";
-  $("doneWhere").innerHTML =
-    `<div class="where"><div class="p">${name(state.path)}</div><div class="muted">your verdicts, written into the file as CriticMarkup</div></div>` +
+  $("doneWhere").innerHTML = state.round
+    ? `<p class="muted">${who}</p>`
+    : `<div class="where"><div class="p">${name(state.path)}</div><div class="muted">your verdicts, written into the file as CriticMarkup</div></div>` +
     `<div class="where"><div class="p">${name(ledger)}</div><div class="muted">the ledger: every verdict, reason and note</div></div>` +
     `<p class="muted">${who}</p>`;
-  $("doneComment").innerHTML = state.comment ? `Your note to the agent: “${esc(clip(state.comment, 240))}”` : "";
+  $("doneComment").innerHTML = !state.comment
+    ? ""
+    : planOutcome && planOutcome !== "sent"
+      ? `Your note stays in mrgn: “${esc(clip(state.comment, 240))}”`
+      : `Your note to the agent: “${esc(clip(state.comment, 240))}”`;
   let next = "You can close this tab.";
   if (backend.mode === "mcp") next = "<kbd>Esc</kbd> back to the review, if you want to change a verdict";
   else if (queue) {
@@ -1625,11 +1658,13 @@ function jumpSection(d: number): void {
 // ---------- plan rounds ----------
 
 let roundSel = 0;
+/** The list's rows in display order, as indexes into the round's feedback. */
+let roundOrder: number[] = [];
 
 const ROUND_STATUS: Record<RoundItem["status"], [string, string]> = {
   honoured: ["✓", "done"],
-  ignored: ["✗", "still in the plan"],
-  changed: ["~", "rewritten, check the new text"],
+  ignored: ["!", "still in the plan"],
+  changed: ["+", "rewritten, check the new text"],
 };
 
 /** W: last round's feedback and what the agent did with each piece. */
@@ -1640,20 +1675,26 @@ function openRound(): void {
   $("roundTitle").textContent = `Round ${r.n}: what became of your feedback from round ${r.n - 1}`;
   const verb = { declined: "declined", amended: "amended", spike: "spike" } as const;
   const rows = r.feedback.map((f, i) => {
-    const [mark, word] = f.verdict === "spike" && f.status === "changed" ? ["~", "rewritten, check the new text"] : ROUND_STATUS[f.status];
+    const [mark, word] = ROUND_STATUS[f.status];
     const change = f.verdict === "amended" ? ` <span class="v-amended">→ ${esc(clip(f.amendment ?? ""))}</span>` : "";
     const why = f.reason ? ` <span class="muted">· ${esc(clip(f.reason, 100))}</span>` : "";
-    return `<div class="row ${f.status}${f.now ? "" : " gone"}" data-i="${i}" role="option" aria-label="${esc(`${verb[f.verdict]}: ${clip(f.text)}: ${word}`)}"><span class="m" aria-hidden="true">${mark}</span><span class="t"><span class="v-${f.verdict}">${verb[f.verdict]}</span> ${esc(clip(f.text))}${change}${why}<span class="st-${f.status}">${word}</span></span></div>`;
+    return `<div class="row ${f.status}${f.now ? "" : " gone"}" data-i="${i}" id="round-opt-${i}" role="option" aria-label="${esc(`${verb[f.verdict]}: ${clip(f.text)}: ${word}`)}"><span class="m" aria-hidden="true">${mark}</span><span class="t"><span class="v-${f.verdict}">${verb[f.verdict]}</span> ${esc(clip(f.text))}${change}${why}<span class="st-${f.status}">${word}</span></span></div>`;
   });
   const lead = `${count(r.changed.length, "statement")} new or rewritten, ${r.kept.length} kept from round ${r.n - 1} and still approved.`;
-  list.innerHTML = `<p class="muted">${lead}</p>${rows.length ? rows.join("") : `<p class="muted">You approved everything you decided in round ${r.n - 1}.</p>`}${r.lastComment ? `<p class="muted">Your comment in round ${r.n - 1}: “${esc(clip(r.lastComment, 240))}”</p>` : ""}`;
-  roundSel = 0;
+  // What still needs you comes first: feedback the agent kept, then rewrites, then what is done.
+  const rank = { ignored: 0, changed: 1, honoured: 2 } as const;
+  roundOrder = r.feedback.map((_, i) => i).sort((a, b) => rank[r.feedback[a].status] - rank[r.feedback[b].status] || a - b);
+  $("roundLead").innerHTML = `<p class="muted">${lead}</p>${rows.length ? "" : `<p class="muted">You approved everything you decided in round ${r.n - 1}.</p>`}`;
+  list.innerHTML = roundOrder.map((i) => rows[i]).join("");
+  $("roundNote").innerHTML = r.lastComment ? `<p class="muted">Your comment in round ${r.n - 1}: “${esc(clip(r.lastComment, 240))}”</p>` : "";
+  // Start on the first row that leads somewhere.
+  roundSel = Math.max(0, roundOrder.findIndex((i) => r.feedback[i].now));
   paintRound();
   roundEl.classList.add("on");
   list.querySelectorAll<HTMLElement>(".row").forEach((x) =>
     x.addEventListener("click", () => {
       if (!COARSE.matches) return jumpRound(Number(x.dataset.i));
-      roundSel = Number(x.dataset.i);
+      roundSel = roundOrder.indexOf(Number(x.dataset.i));
       paintRound();
     }),
   );
@@ -1663,7 +1704,10 @@ function paintRound(): void {
   $("roundList").querySelectorAll<HTMLElement>(".row").forEach((x, i) => {
     x.classList.toggle("sel", i === roundSel);
     x.setAttribute("aria-selected", String(i === roundSel));
-    if (i === roundSel) x.scrollIntoView({ block: "nearest" });
+    if (i === roundSel) {
+      x.scrollIntoView({ block: "nearest" });
+      $("roundList").setAttribute("aria-activedescendant", x.id);
+    }
   });
 }
 
@@ -1685,7 +1729,7 @@ function roundKey(ev: KeyboardEvent): void {
   if (ev.key === "Escape" || k === "w") roundEl.classList.remove("on");
   else if (ev.key === "ArrowDown" || k === "j") roundSel = Math.min(Math.max(0, n - 1), roundSel + 1);
   else if (ev.key === "ArrowUp" || k === "k") roundSel = Math.max(0, roundSel - 1);
-  else if (ev.key === "Enter") return jumpRound(roundSel);
+  else if (ev.key === "Enter") return jumpRound(roundOrder[roundSel]);
   paintRound();
 }
 
@@ -1703,6 +1747,7 @@ function wireDialogs(): void {
       if (open === (d.dataset.open === "1")) return;
       d.dataset.open = open ? "1" : "";
       if (open) {
+        toastEl.classList.remove("on"); // a dialog takes the stage; a notice would sit on its title
         const box = d.querySelector<HTMLElement>(".box")!;
         if (!d.contains(document.activeElement)) (focusables(d)[0] ?? box).focus({ preventScroll: true });
       } else if (!editing) refocus();

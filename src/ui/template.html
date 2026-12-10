@@ -190,12 +190,13 @@ input.reason { font-style: italic; font-size: .9375rem; color: var(--soft); }
 #outline .box { max-width: 72ch; }
 /* Plan rounds: statements kept from the last round recede; new and rewritten ones carry a mark in the margin. */
 .st.kept:not(.cur) { --k: 45%; }
-body.focus .st.kept:not(.cur) { --k: 36%; }
+body.focus .st.kept:not(.cur) { --k: 40%; } /* recedes, but no fainter than focus mode's 2.4:1 floor */
 .st.fresh.pending, .st.again.pending { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); }
 #gutter .again { color: var(--warn); font-weight: 600; }
-#bar .rnd { color: var(--accent); cursor: pointer; }
+#bar .rnd { color: var(--accent); cursor: pointer; pointer-events: auto; text-decoration: underline dotted; text-underline-offset: 4px; }
 #round .box { max-width: 76ch; }
 #roundList { max-height: calc(100vh - 220px); overflow-y: auto; }
+#roundList:focus { outline: none; } /* the selected row is the focus: aria-activedescendant points at it */
 #roundList .row { justify-content: flex-start; gap: 1.2em; padding: 6px 8px; }
 #roundList .m { flex: none; width: 1ch; font-weight: 700; }
 #roundList .honoured .m { color: var(--accent); }
@@ -353,7 +354,7 @@ body.done #bar, body.done #toast { display: none; }
 <div class="overlay" id="outline" role="dialog" aria-modal="true" aria-labelledby="outlineTitle"><div class="box" tabindex="-1"><h2 id="outlineTitle">Outline</h2><div id="outlineList" role="listbox" aria-labelledby="outlineTitle"></div>
   <p class="muted keyline">↑ ↓ choose · Enter go to its first pending · Esc close</p>
   <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
-<div class="overlay" id="round" role="dialog" aria-modal="true" aria-labelledby="roundTitle"><div class="box" tabindex="-1"><h2 id="roundTitle">What changed</h2><div id="roundList" role="listbox" aria-labelledby="roundTitle"></div>
+<div class="overlay" id="round" role="dialog" aria-modal="true" aria-labelledby="roundTitle"><div class="box" tabindex="-1"><h2 id="roundTitle">What changed</h2><div id="roundLead"></div><div id="roundList" role="listbox" tabindex="0" aria-labelledby="roundTitle"></div><div id="roundNote"></div>
   <p class="muted keyline">↑ ↓ choose · Enter go to the statement · Esc start reviewing</p>
   <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
 <script>/*APP*/</script>

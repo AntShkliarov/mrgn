@@ -200,7 +200,7 @@ When the agent sends the revised plan, it opens as round 2. Statements it kept w
   <img src="docs/media/plan-round2.gif" alt="Round 2 of a plan review: the list of last round's feedback, then a decline the agent ignored, declined again" width="880">
 </p>
 
-In Claude Code the hook answers the `ExitPlanMode` permission request; `mrgn hook claude --then acceptEdits` also switches to accept-edits mode after you approve. In Cursor it answers the `preToolUse` call for the plan tool. Each agent session keeps its plan in `~/.mrgn/plans/`, with the ledger beside it.
+In Claude Code the hook answers the `ExitPlanMode` permission request; `mrgn hook install claude --then acceptEdits` also switches to accept-edits mode after you approve. In Cursor it answers the `preToolUse` call for the plan tool. Each agent session keeps its plan in `~/.mrgn/plans/`, with the ledger beside it.
 
 ## The review queue
 
