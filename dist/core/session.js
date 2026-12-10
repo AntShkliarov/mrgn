@@ -71,6 +71,8 @@ export class ReviewSession {
     createdAt;
     finished = false;
     cursor;
+    /** Set for a plan reviewed in rounds (see plan.ts). */
+    round;
     waiters = [];
     listeners = [];
     finishListeners = [];
@@ -387,6 +389,7 @@ export class ReviewSession {
             summary: this.summary(),
             spikes: spikesOf(this.ledger(), this.path).map((sp) => ({ ...sp, brief: brief(sp) })),
             elsewhere: spikesElsewhere(this.path),
+            ...(this.round ? { round: this.round } : {}),
         };
     }
     result() {

@@ -22,6 +22,18 @@ Usage
                                        Accept all marks and write clean Markdown
   ${APP_NAME} mcp                        Run the MCP server on stdio
 
+Plan review hooks (Claude Code, Cursor)
+  ${APP_NAME} hook install <claude|cursor> [--project <dir>] [--then <mode>]
+                                       Review every plan in mrgn before the agent builds it;
+                                       adds the hook to ~/.claude/settings.json or ~/.cursor/hooks.json
+                                       (or the project's own settings with --project)
+  ${APP_NAME} hook uninstall <claude|cursor> [--project <dir>]
+  ${APP_NAME} hook <claude|cursor> [--then <mode>]
+                                       The hook itself: reads the agent's JSON on stdin. Approve
+                                       and the agent goes ahead; anything else goes back to it as
+                                       instructions, and the revised plan opens as the next round.
+                                       Claude Code only: --then acceptEdits sets the mode after approval
+
 Queue (shared by you and your agents, stored in ~/.mrgn/queue.json)
   ${APP_NAME} queue add <file.md>... [--note "why"] [--by name]
   ${APP_NAME} queue list [--json]
@@ -304,6 +316,45 @@ function spikeCmd(args) {
             throw new Error(usage);
     }
 }
+async function hookCmd(args) {
+    const { AGENTS, runHook, installHook, uninstallHook } = await import("./hooks.js");
+    const [sub, maybe] = args;
+    const agentOf = (a) => {
+        if (!a || !AGENTS.includes(a))
+            throw new Error(`Name the agent: ${APP_NAME} hook ${sub ?? "install"} <${AGENTS.join("|")}>`);
+        return a;
+    };
+    if (sub === "install" || sub === "uninstall") {
+        const agent = agentOf(maybe);
+        const project = args.includes("--project") ? (arg(args, "--project") && !arg(args, "--project").startsWith("--") ? arg(args, "--project") : process.cwd()) : undefined;
+        const then = arg(args, "--then");
+        if (then && agent !== "claude")
+            throw new Error("--then is for Claude Code only");
+        const r = sub === "install" ? installHook(agent, { project, command: then ? `mrgn hook ${agent} --then ${then}` : undefined }) : uninstallHook(agent, { project });
+        const who = agent === "claude" ? "Claude Code" : "Cursor";
+        process.stderr.write(sub === "install"
+            ? r.changed
+                ? `${APP_NAME}: plan review hook added to ${r.path}\n${APP_NAME}: ${who} now opens every plan in mrgn before it builds. Restart ${who} to pick it up.\n`
+                : `${APP_NAME}: the hook is already in ${r.path}\n`
+            : r.changed
+                ? `${APP_NAME}: plan review hook removed from ${r.path}\n`
+                : `${APP_NAME}: no mrgn hook in ${r.path}\n`);
+        return 0;
+    }
+    const agent = agentOf(sub);
+    const raw = readFileSync(0, "utf8");
+    let input = {};
+    try {
+        input = raw.trim() ? JSON.parse(raw) : {};
+    }
+    catch {
+        throw new Error("The hook expects the agent's JSON on stdin");
+    }
+    const out = await runHook(agent, input, args.slice(1));
+    if (out)
+        process.stdout.write(out + "\n");
+    return 0;
+}
 async function main(argv) {
     const [cmd, ...rest] = argv;
     if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
@@ -335,6 +386,8 @@ async function main(argv) {
             print(seg.statements.map((s) => ({ id: s.id, line: s.line, headingPath: s.headingPath, text: s.text })));
             return 0;
         }
+        case "hook":
+            return hookCmd(rest);
         case "spikes":
             return spikesCmd(rest);
         case "spike":
