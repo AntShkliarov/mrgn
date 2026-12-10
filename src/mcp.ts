@@ -282,16 +282,20 @@ export async function runMcp(): Promise<void> {
         verdict: z.enum(["pending", "approved", "declined", "amended", "spike"]),
         amendment: z.string().optional(),
         reason: z.string().optional(),
+        expect: z
+          .array(z.object({ verdict: z.enum(["pending", "approved", "declined", "amended", "spike"]), amendment: z.string().optional(), reason: z.string().optional() }).nullable())
+          .optional()
+          .describe("What the page showed before this change, per id; refused if another tab changed it first."),
       },
       _meta: appOnly,
     },
-    async ({ session_id, ids, verdict, amendment, reason }) => {
+    async ({ session_id, ids, verdict, amendment, reason, expect }) => {
       if (remote.has(session_id)) {
-        const st = await call(session_id, "decide", { ids, verdict, amendment, reason });
+        const st = await call(session_id, "decide", { ids, verdict, amendment, reason, expect });
         return text(sumOf(st), { summary: st.summary });
       }
       const s = session(session_id);
-      s.decide(ids, verdict, amendment, reason);
+      s.decide(ids, verdict, amendment, reason, expect);
       const sum = s.summary();
       return text(`${sum.total - sum.pending} of ${sum.total} reviewed`, { summary: sum });
     },
@@ -301,13 +305,13 @@ export async function runMcp(): Promise<void> {
     `${APP_NAME}_ui_comment`,
     {
       description: "UI only: the person's note on a statement, or on the whole document when id is omitted.",
-      inputSchema: { session_id: z.string(), id: z.string().optional(), text: z.string() },
+      inputSchema: { session_id: z.string(), id: z.string().optional(), text: z.string(), expect: z.string().optional() },
       _meta: appOnly,
     },
-    async ({ session_id, id, text: t }) => {
-      if (remote.has(session_id)) return await call(session_id, "comment", { id, text: t }), text("ok");
+    async ({ session_id, id, text: t, expect }) => {
+      if (remote.has(session_id)) return await call(session_id, "comment", { id, text: t, expect }), text("ok");
       const s = session(session_id);
-      if (id) s.comment(id, t);
+      if (id) s.comment(id, t, expect);
       else s.setDocComment(t);
       return text("ok");
     },

@@ -3,18 +3,31 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 
-const out = await build({
-  entryPoints: ["src/ui/app.ts"],
-  bundle: true,
-  format: "iife",
-  target: "es2022",
-  minify: true,
-  write: false,
-  legalComments: "none",
-  define: { __MRGN_VERSION__: JSON.stringify(version) },
-});
-const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const html = readFileSync("src/ui/template.html", "utf8").replace("<script>/*APP*/</script>", () => `<script>${js}</script>`);
+// Two pages from one source: ui.html for MCP Apps hosts carries the SDK; ui-web.html, served to
+// browser tabs by the review server, leaves it out (the page only loads it in an MCP host).
+const noSdk = {
+  name: "no-mcp-sdk",
+  setup(b) {
+    b.onResolve({ filter: /^@modelcontextprotocol\/ext-apps/ }, (a) => ({ path: a.path, namespace: "no-sdk" }));
+    b.onLoad({ filter: /.*/, namespace: "no-sdk" }, () => ({ contents: "export class App { constructor() { throw new Error('MCP SDK not in the web build'); } }", loader: "js" }));
+  },
+};
+const template = readFileSync("src/ui/template.html", "utf8");
 mkdirSync("dist", { recursive: true });
-writeFileSync("dist/ui.html", html);
-console.log(`dist/ui.html ${(html.length / 1024).toFixed(0)} KB`);
+for (const [file, plugins] of [["dist/ui.html", []], ["dist/ui-web.html", [noSdk]]]) {
+  const out = await build({
+    entryPoints: ["src/ui/app.ts"],
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    minify: true,
+    write: false,
+    legalComments: "none",
+    define: { __MRGN_VERSION__: JSON.stringify(version) },
+    plugins,
+  });
+  const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+  const html = template.replace("<script>/*APP*/</script>", () => `<script>${js}</script>`);
+  writeFileSync(file, html);
+  console.log(`${file} ${(html.length / 1024).toFixed(0)} KB`);
+}

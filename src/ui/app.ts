@@ -1,5 +1,3 @@
-import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
-
 type Verdict = "pending" | "approved" | "declined" | "amended" | "spike";
 interface Findings {
   text: string;
@@ -42,18 +40,45 @@ interface State {
   sessionId: string;
   file: string;
   path: string;
+  /** Missing from servers older than 0.3.7. */
+  ledgerPath?: string;
   finished: boolean;
   pieces: Piece[];
   statements: St[];
   spikes: Spike[];
   elsewhere?: { file: string; total: number; answered: number }[];
 }
+/** What the page showed before a change; the server refuses the change if another tab changed it first. */
+interface Expected {
+  verdict: Verdict;
+  amendment?: string;
+  reason?: string;
+}
+/** A change on its way to the server. Changes wait here, in order, until the server has them. */
+type Op =
+  | { kind: "decide"; ids: string[]; verdict: Verdict; amendment?: string; reason?: string; expect?: (Expected | null)[] }
+  | { kind: "comment"; id?: string; text: string; expect?: string };
+
+/** Why a save did not go through: nothing answered, another tab changed it first, or the server said no. */
+class SaveFailure extends Error {
+  constructor(
+    message: string,
+    readonly kind: "offline" | "conflict" | "refused",
+  ) {
+    super(message);
+  }
+}
+const NO_SERVER = "the review server is not answering";
+/** The server's conflict message starts with this (see ConflictError). */
+const CONFLICT = "Changed in another tab or window";
+
 interface Backend {
   mode: "http" | "mcp";
   load(): Promise<State>;
-  decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string): Promise<void>;
-  finish(st: State, comment: string): Promise<void>;
-  comment(id: string | undefined, text: string): Promise<void>;
+  decide(ids: string[], verdict: Verdict, amendment?: string, reason?: string, expect?: (Expected | null)[]): Promise<void>;
+  /** "sent" when the agent was also told in its chat. */
+  finish(st: State, comment: string): Promise<"sent" | "saved">;
+  comment(id: string | undefined, text: string, expect?: string): Promise<void>;
   cursor(id: string): Promise<void>;
   /** Hand a spike to an agent. Returns how it was handed over. */
   dispatch(sp: Spike): Promise<"sent" | "copied" | "failed">;
@@ -75,55 +100,76 @@ let cur = 0;
 let anchor: number | null = null;
 let backend: Backend;
 let editing = false;
-let finishArmed = false;
 let queue: { position: number; total: number } | undefined;
 /** Set when the review server stops answering: changes made since then are not saved. */
 let offline = false;
 /** Set when the server answers but refuses a change; cleared by the next save that works. */
 let saveError: string | undefined;
+/** Statements whose last change the server refused: the page keeps showing them as the person left them. */
+const refused = new Set<string>();
+/** Bumped on every change made here, so a state loaded meanwhile is not mistaken for another tab's. */
+let edits = 0;
+/** Tells other tabs on this review that something was saved, so they show it at once. */
+let channel: BroadcastChannel | undefined;
 const undo: { ids: string[]; prev: Pick<St, "verdict" | "amendment" | "reason">[]; cur: number }[] = [];
 
 // ---------- backends ----------
 
 function httpBackend(api: string): Backend {
-  const post = async (path: string, body: unknown) => {
-    const r = await fetch(api + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error((await r.json()).error ?? r.statusText);
-    return r.json();
+  const req = async (path: string, body?: unknown) => {
+    let r: Response;
+    try {
+      r = await fetch(api + path, body === undefined ? undefined : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    } catch {
+      // fetch throws when nothing answers: the server stopped, or the machine is asleep or offline.
+      throw new SaveFailure(NO_SERVER, "offline");
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new SaveFailure(j.error ?? r.statusText, r.status === 409 ? "conflict" : "refused");
+    return j;
   };
+  const post = (path: string, body: unknown) => req(path, body);
   return {
     mode: "http",
-    load: async () => {
-      const r = await fetch(api + "/state");
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText);
-      return r.json();
-    },
-    decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
-    finish: async (_st, comment) => void (await post("/finish", { comment })),
-    comment: async (id, text) => void (await post("/comment", { id, text })),
+    load: () => req("/state"),
+    decide: async (ids, verdict, amendment, reason, expect) => void (await post("/decide", { ids, verdict, amendment, reason, expect })),
+    finish: async (_st, comment) => (await post("/finish", { comment }), "saved"),
+    comment: async (id, text, expect) => void (await post("/comment", { id, text, expect })),
     dispatch: async (sp) => ((await copy(sp.brief)) ? "copied" : "failed"),
     cursor: async (id) => void (await post("/cursor", { id })),
   };
 }
 
-function mcpBackend(): Promise<Backend> {
+/** Only an MCP Apps host loads the SDK; the browser page is built without it (see build-ui.mjs). */
+async function mcpBackend(): Promise<Backend> {
+  const { App } = await import("@modelcontextprotocol/ext-apps/app-with-deps");
   const app = new App({ name: "mrgn", version: __MRGN_VERSION__ }, {});
   let sessionId = "";
   let toolPrefix = "mrgn";
   return new Promise((resolveBackend) => {
+    const tool = async (name: string, args: Record<string, unknown>, fallback: string) => {
+      let r: Awaited<ReturnType<typeof app.callServerTool>>;
+      try {
+        r = await app.callServerTool({ name: `${toolPrefix}_${name}`, arguments: { session_id: sessionId, ...args } });
+      } catch {
+        throw new SaveFailure(NO_SERVER, "offline");
+      }
+      if (r.isError) {
+        const t = String((r.content?.[0] as any)?.text ?? fallback);
+        throw new SaveFailure(t, t.includes(CONFLICT) ? "conflict" : "refused");
+      }
+      return r;
+    };
     const make = (): Backend => ({
       mode: "mcp",
       load: async () => {
-        const r = await app.callServerTool({ name: `${toolPrefix}_ui_state`, arguments: { session_id: sessionId } });
-        if (r.isError || !r.structuredContent) throw new Error(String((r.content?.[0] as any)?.text ?? "Review not found"));
+        const r = await tool("ui_state", {}, "Review not found");
+        if (!r.structuredContent) throw new SaveFailure("Review not found", "refused");
         return r.structuredContent as unknown as State;
       },
-      decide: async (ids, verdict, amendment, reason) => {
-        const r = await app.callServerTool({ name: `${toolPrefix}_ui_decide`, arguments: { session_id: sessionId, ids, verdict, amendment, reason } });
-        if (r.isError) throw new Error(String((r.content?.[0] as any)?.text ?? "Could not save"));
-      },
-      cursor: async (id) => void (await app.callServerTool({ name: `${toolPrefix}_ui_cursor`, arguments: { session_id: sessionId, id } })),
-      comment: async (id, text) => void (await app.callServerTool({ name: `${toolPrefix}_ui_comment`, arguments: { session_id: sessionId, id, text } })),
+      decide: async (ids, verdict, amendment, reason, expect) => void (await tool("ui_decide", { ids, verdict, amendment, reason, expect }, "Could not save")),
+      cursor: async (id) => void (await tool("ui_cursor", { id }, "Could not save the position")),
+      comment: async (id, text, expect) => void (await tool("ui_comment", { id, text, expect }, "Could not save the comment")),
       dispatch: async (sp) => {
         try {
           const r = await app.sendMessage({
@@ -137,10 +183,10 @@ function mcpBackend(): Promise<Backend> {
         return (await copy(sp.brief)) ? "copied" : "failed";
       },
       finish: async (st, comment) => {
-        await app.callServerTool({ name: `${toolPrefix}_ui_finish`, arguments: { session_id: sessionId, comment } });
+        await tool("ui_finish", { comment }, "Could not finish");
         const s = summary();
         try {
-          await app.sendMessage({
+          const r = await app.sendMessage({
             role: "user",
             content: [
               {
@@ -149,9 +195,11 @@ function mcpBackend(): Promise<Backend> {
               },
             ],
           });
+          if (!(r as { isError?: boolean })?.isError) return "sent";
         } catch {
           /* host may not allow messages; the agent can still poll */
         }
+        return "saved";
       },
     });
     app.ontoolresult = (p) => {
@@ -182,7 +230,7 @@ async function copy(text: string): Promise<boolean> {
     ta.select();
     const ok = document.execCommand("copy");
     ta.remove();
-    scrollEl.focus();
+    refocus();
     return ok;
   }
 }
@@ -282,7 +330,7 @@ function tableHtml(parts: Piece[]): string {
     if (p.kind !== "stmt") continue;
     const s = byId.get(p.id)!;
     tableAlign.set(s.id, cells(headerLine).map((_, i) => align[i] ?? "left"));
-    rows.push(`<tr class="st ${s.verdict}" data-id="${s.id}">${rowHtml(s)}</tr>`);
+    rows.push(`<tr class="st ${s.verdict}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${rowHtml(s)}</tr>`);
   }
   return `<table class="md"><thead class="ctx"><tr>${th.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
@@ -301,13 +349,56 @@ function render(): void {
       html.push(`<span class="ctx">${contextText(t)}</span>`);
     } else {
       const s = byId.get(p.id)!;
-      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}" data-id="${s.id}">${stmtHtml(s)}</span>`);
+      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${stmtHtml(s)}</span>`);
     }
   }
   docEl.innerHTML = html.join("");
+  gutter();
   $("empty").style.display = order.length ? "none" : "block";
   if (!order.length) $("empty").textContent = "No statements to review in this document.";
   focusCur(false);
+}
+
+// ---------- the margin ----------
+
+/** One mark per decided statement, in the margin beside its first line, the same marks as the end page. */
+const GUTTER: Record<Verdict, string> = { approved: "=", declined: "-", amended: "~", spike: "?", pending: "" };
+let gutterFrame = 0;
+
+/** Redraw the margin on the next frame; many changes in one frame draw once. */
+function gutter(): void {
+  if (gutterFrame) return;
+  gutterFrame = requestAnimationFrame(() => {
+    gutterFrame = 0;
+    paintGutter();
+  });
+}
+
+function paintGutter(): void {
+  const box = docEl.getBoundingClientRect();
+  const lines = new Map<number, { top: number; h: number; marks: string[]; caret?: boolean }>();
+  const current = order[cur];
+  for (const id of order) {
+    const s = byId.get(id)!;
+    const mark = GUTTER[s.verdict] + (s.comment ? "✎" : "");
+    if (!mark && id !== current) continue;
+    const r = el(id)?.getClientRects()[0];
+    if (!r) continue;
+    const top = Math.round(r.top - box.top);
+    const line = lines.get(top) ?? { top, h: r.height, marks: [] };
+    if (mark) line.marks.push(`<span class="${s.verdict}">${esc(GUTTER[s.verdict])}</span>${s.comment ? '<span class="nt">✎</span>' : ""}`);
+    if (id === current) line.caret = true;
+    lines.set(top, line);
+  }
+  let g = docEl.querySelector<HTMLElement>("#gutter");
+  if (!g) {
+    g = document.createElement("div");
+    g.id = "gutter";
+    g.setAttribute("aria-hidden", "true");
+    docEl.appendChild(g);
+  }
+  // The focus caret sits nearest the text, after the marks; CSS shows it only under keyboard focus.
+  g.innerHTML = [...lines.values()].map((l) => `<div style="top:${l.top}px;height:${l.h}px">${l.marks.join("")}${l.caret ? '<span class="caret">›</span>' : ""}</div>`).join("");
 }
 
 function el(id: string): HTMLElement | null {
@@ -318,21 +409,41 @@ function rerender(id: string): void {
   const s = byId.get(id)!;
   const e = el(id);
   if (!e) return;
+  e.setAttribute("aria-description", VERDICT_WORD[s.verdict]);
   e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
+  gutter();
   if (s.block === "row") return void (e.innerHTML = rowHtml(s));
   e.innerHTML = stmtHtml(s);
 }
 
+/** How a verdict is read out: assistive tech hears it with the statement, and when it changes. */
+const VERDICT_WORD: Record<Verdict, string> = { pending: "pending", approved: "approved", declined: "declined", amended: "amended", spike: "spike, needs research" };
+
+/** Say something to screen readers without showing it. Repeated text is still announced. */
+function announce(msg: string): void {
+  const sr = $("sr");
+  sr.textContent = "";
+  requestAnimationFrame(() => (sr.textContent = msg));
+}
+
 function focusCur(smooth = true): void {
-  docEl.querySelectorAll(".st.cur").forEach((e) => e.classList.remove("cur"));
+  docEl.querySelectorAll(".st.cur").forEach((e) => {
+    e.classList.remove("cur");
+    e.removeAttribute("aria-current");
+  });
   docEl.querySelectorAll(".st.narr").forEach((e) => e.classList.remove("narr"));
   const id = order[cur];
   const e = id && el(id);
   if (!e) return bar();
   e.classList.add("cur");
+  e.setAttribute("aria-current", "true");
+  // Keyboard focus follows the current statement, so a screen reader reads it as you move.
+  if (!editing && !document.querySelector(".overlay.on, #done.on")) e.focus({ preventScroll: true });
+  // The current statement shows its reason and notes inline, which can move the lines after it.
+  gutter();
   const n = byId.get(id)!.narrative;
   if (n) for (const s of state.statements) if (s.narrative === n && s.id !== id) el(s.id)?.classList.add("narr");
-  e.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+  e.scrollIntoView({ block: "center", behavior: smooth && !REDUCED.matches ? "smooth" : "auto" });
   bar();
   // Save the position, at most once a second, so a reopened review resumes here.
   clearTimeout(cursorTimer);
@@ -349,34 +460,56 @@ function notes(): number {
   return state.statements.filter((x) => x.comment).length + (state.comment ? 1 : 0);
 }
 
+/** Where the current statement sits: its section, without the document title when there is a deeper heading. */
+function wherePath(st?: St): string {
+  const hp = st?.headingPath ?? [];
+  return (hp.length > 1 ? hp.slice(1) : hp).slice(-2).join(" › ");
+}
+
+/**
+ * The bar has three fixed zones, so nothing jumps as counts appear: where you are on the left,
+ * progress in the middle, and on the right the one thing that matters most right now.
+ */
 function bar(): void {
   const s = summary();
   const done = s.total - s.pending - s.spike;
   const st = byId.get(order[cur]);
-  const parts = [
-    `<span>${esc(state.file)}</span>`,
-    `<span><b>${done}</b> of ${s.total} reviewed</span>`,
-    anchor !== null ? `<span class="acc">${selection().length} selected · A D E S X apply to all · Esc clears</span>` : "",
+  const where = wherePath(st);
+  const left = [`<span>${esc(state.file)}</span>`, where ? `<span class="hp">${esc(where)}</span>` : "", st?.narrative ? `<span class="nv">“${esc(st.narrative)}”</span>` : ""];
+  const mid = [
+    `<span><b>${done}</b> of ${s.total}</span>`,
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
+    s.spike ? `<span class="spkc">${count(s.spike, "spike")}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
-    offline
-      ? `<span class="warn">Not connected: changes are not saved</span>`
-      : saveError
-        ? `<span class="warn">Not saved: ${esc(saveError)}</span>`
-        : state.version !== __MRGN_VERSION__
-          ? `<span class="warn">Server runs mrgn ${esc(state.version ?? "older than 0.3.6")}, page ${__MRGN_VERSION__}: restart the review</span>`
-          : "",
-    s.spike ? `<span class="spkc">? ${s.spike} spike${s.spike > 1 ? "s" : ""}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
-    queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
-    st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
-    state.finished
-      ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : queue ? "Finished. Opening the next document…" : "Finished. You can close this tab"}</span>`
-      : s.pending === 0 && s.total
-        ? `<span class="acc">${s.spike ? "Only spikes left. ⇧S to send them for research, ⇧Enter to finish" : "All reviewed. ⇧Enter to finish"}</span>`
-        : `<span><b>A</b> approve  <b>D</b> decline  <b>E</b> amend  <b>C</b> comment  <b>S</b> spike  <b>?</b> all keys</span>`,
+    queue ? `<span>doc ${queue.position} of ${queue.total}</span>` : "",
   ];
-  barEl.innerHTML = parts.filter(Boolean).join("");
+  const right = offline
+    ? `<span class="warn">Not connected${outbox.length ? ` · ${count(outbox.length, "change")} waiting to save` : ", trying again"}</span>`
+    : saveError
+      ? `<span class="warn">Not saved: ${esc(saveError)}</span>`
+      : state.version !== __MRGN_VERSION__
+        ? `<span class="warn">Server runs mrgn ${esc(state.version ?? "older than 0.3.6")}, page ${__MRGN_VERSION__}: restart the review</span>`
+        : anchor !== null
+          ? `<span class="acc">${selection().length} selected · A D E S X apply to all · Esc clears</span>`
+          : state.finished
+            ? `<span class="acc">${backend.mode === "mcp" ? "Finished and sent to the agent" : "Finished. You can close this tab"}</span>`
+            : s.pending === 0 && s.total
+              ? `<span class="acc">${s.spike ? "Only spikes left · ⇧S research · ⇧Enter finish" : "All reviewed · ⇧Enter to finish"}</span>`
+              : `<span class="keys"><b>A</b> approve <b>D</b> decline <b>E</b> amend <b>?</b> more</span>`;
+  barEl.innerHTML = `<div class="in"><div class="l">${left.filter(Boolean).join("")}</div><div class="m">${mid.filter(Boolean).join("")}</div><div class="r">${right}</div></div>`;
+}
+
+function reorient(lead: string): void {
+  const s = summary();
+  const where = wherePath(byId.get(order[cur]));
+  toast([`${lead} ${cur + 1} of ${s.total}`, where, s.declined ? `${s.declined} declined` : "", s.pending ? `${s.pending} pending` : "all reviewed"].filter(Boolean).join(" · "), 4000);
+}
+
+/** After an editor or overlay closes, focus goes back to the statement you were on. */
+function refocus(): void {
+  const e = order[cur] ? el(order[cur]) : null;
+  (e ?? scrollEl).focus({ preventScroll: true });
 }
 
 function toast(msg: string, ms = 2200): void {
@@ -389,11 +522,11 @@ function toast(msg: string, ms = 2200): void {
 // ---------- actions ----------
 
 let cursorTimer: ReturnType<typeof setTimeout> | undefined;
-let saving: Promise<void> = Promise.resolve();
 
 /** Update the screen at once; saves go out in order behind it. */
 function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: string, record = true): void {
-  if (record) undo.push({ ids, prev: ids.map((i) => ({ ...pick(byId.get(i)!) })), cur });
+  const prev = ids.map((i) => pick(byId.get(i)!));
+  if (record) undo.push({ ids, prev, cur });
   for (const i of ids) {
     const s = byId.get(i)!;
     s.verdict = verdict;
@@ -402,34 +535,117 @@ function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: str
     rerender(i);
   }
   state.finished = false;
-  finishArmed = false;
   if (verdict !== "spike") state.spikes = state.spikes.filter((x) => !ids.includes(x.id));
   bar();
-  save(() => backend.decide(ids, verdict, amendment, reason));
+  announce(ids.length > 1 ? `${ids.length} statements ${VERDICT_WORD[verdict]}` : VERDICT_WORD[verdict]);
+  // A statement whose last change the server refused has no known server version to check against.
+  queueSave({ kind: "decide", ids, verdict, amendment, reason, expect: prev.map((p, i) => (refused.has(ids[i]) ? null : p)) });
   // A new or changed spike gets its key and brief from the server.
-  if (verdict === "spike") saving = saving.then(refresh);
+  if (verdict === "spike") void idle().then(refresh);
 }
 
-function notSaved(e: unknown): void {
-  const msg = (e as Error).message;
-  // fetch throws a TypeError when nothing answers; anything else is the server refusing the change.
-  if (e instanceof TypeError) offline = true;
-  else saveError = msg;
-  bar();
-  toast(`Not saved: ${msg}`, 4000);
+// ---------- saving ----------
+
+/**
+ * Changes not yet on the server, oldest first. A change leaves only when the server has it, or
+ * refuses it. While the server does not answer, changes wait here and go out when it is back.
+ */
+const outbox: Op[] = [];
+let sending = false;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryIn = 1000;
+let idleWaiters: (() => void)[] = [];
+
+function queueSave(op: Op): void {
+  edits++;
+  outbox.push(op);
+  void pump();
 }
 
-/** Send a change; a refusal or a lost server shows in the bar until a save goes through. */
-function save(op: () => Promise<void>): void {
-  saving = saving
-    .then(op)
-    .then(() => {
-      if (saveError) {
-        saveError = undefined;
-        bar();
+function opIds(op: Op): string[] {
+  return op.kind === "decide" ? op.ids : op.id ? [op.id] : [];
+}
+
+function failure(e: unknown): SaveFailure {
+  return e instanceof SaveFailure ? e : new SaveFailure(String((e as Error)?.message ?? e), "refused");
+}
+
+/** Send what is waiting, in order. Stops at the first change nothing answered and tries again later. */
+async function pump(): Promise<void> {
+  if (sending || !outbox.length) return;
+  clearTimeout(retryTimer);
+  sending = true;
+  let reconnected = false;
+  while (outbox.length) {
+    const op = outbox[0];
+    try {
+      await (op.kind === "decide" ? backend.decide(op.ids, op.verdict, op.amendment, op.reason, op.expect) : backend.comment(op.id, op.text, op.expect));
+      outbox.shift();
+      opIds(op).forEach((id) => refused.delete(id));
+      saveError = undefined;
+      retryIn = 1000;
+      if (offline) reconnected = true;
+      offline = false;
+      channel?.postMessage("saved");
+    } catch (e) {
+      const f = failure(e);
+      if (f.kind === "offline") {
+        if (!offline) toast("Lost the review server. Your changes stay on this page and save when it answers again", 5000);
+        offline = true;
+        retryTimer = setTimeout(() => void pump(), retryIn);
+        retryIn = Math.min(retryIn * 2, 15000);
+        break;
       }
-    })
-    .catch(notSaved);
+      outbox.shift();
+      if (f.kind === "conflict") {
+        toast("Another tab changed this statement first. This page now shows that version; your change was not saved", 6000);
+        await backend.load().then(adopt, () => {});
+      } else {
+        opIds(op).forEach((id) => refused.add(id));
+        saveError = f.message;
+        toast(`Not saved: ${f.message}`, 5000);
+      }
+    }
+    bar();
+  }
+  sending = false;
+  if (reconnected && !outbox.length) toast("Reconnected. Every change is saved");
+  bar();
+  idleWaiters.splice(0).forEach((w) => w());
+}
+
+/** Resolves once nothing is being sent: everything is saved, or the server is not answering. */
+function idle(): Promise<void> {
+  return sending ? new Promise((r) => idleWaiters.push(r)) : Promise.resolve();
+}
+
+/**
+ * Show what another tab or window saved. Statements with a change of this page's own still
+ * unsaved keep the page's version. Returns how many statements changed.
+ */
+function adopt(fresh: State): number {
+  const mine = new Set([...outbox.flatMap(opIds), ...refused]);
+  let n = 0;
+  for (const f of fresh.statements) {
+    const s = byId.get(f.id);
+    if (!s || mine.has(f.id)) continue;
+    const same = s.verdict === f.verdict && (s.amendment ?? "") === (f.amendment ?? "") && (s.reason ?? "") === (f.reason ?? "") && (s.comment ?? "") === (f.comment ?? "");
+    if (same) continue;
+    s.verdict = f.verdict;
+    s.amendment = f.amendment;
+    s.reason = f.reason;
+    s.comment = f.comment;
+    rerender(s.id);
+    n++;
+  }
+  if (!outbox.some((o) => o.kind === "comment" && !o.id)) state.comment = fresh.comment;
+  if (fresh.finished) state.finished = true;
+  bar();
+  return n;
+}
+
+function count(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 function pick(s: St) {
@@ -503,15 +719,19 @@ function placeAfter(anchor: HTMLElement, node: HTMLElement): () => void {
   return () => node.remove();
 }
 
-/** Inline one-line prompt for a reason, placed right after the statement. */
-function askReason(anchor: HTMLElement, initial = "", placeholder = "reason, optional (Enter to save, Esc to skip)"): Promise<string | null> {
+/**
+ * Inline one-line prompt, placed right after the statement. With a hint, a line under it says what
+ * Enter and Esc do. Resolves to the text on Enter, or null on Esc: Esc never commits anything.
+ */
+function askReason(anchor: HTMLElement, initial = "", placeholder = "reason, optional (Enter to save, Esc to skip)", hint?: string, okLabel = "Save"): Promise<string | null> {
   editing = true;
   return new Promise((res) => {
     const inp = document.createElement("input");
     inp.className = "reason";
     inp.placeholder = placeholder;
+    inp.setAttribute("aria-label", placeholder.replace(/\s*\(.*\)$/, ""));
     inp.value = initial;
-    const remove = placeAfter(anchor, inp);
+    const remove = placeAfter(anchor, editorBox(inp, hint ?? "", okLabel));
     inp.focus();
     let closed = false;
     const done = (v: string | null) => {
@@ -519,7 +739,7 @@ function askReason(anchor: HTMLElement, initial = "", placeholder = "reason, opt
       closed = true;
       remove();
       editing = false;
-      scrollEl.focus();
+      refocus();
       res(v);
     };
     inp.addEventListener("keydown", (ev) => {
@@ -540,7 +760,7 @@ function amendInPlace(s: St): Promise<string | null> {
     ta.value = s.amendment ?? s.raw;
     e.style.display = "none";
     const code = s.block === "code";
-    const hint = code ? `⇧Enter or ${MAC ? "⌘" : "Ctrl+"}Enter save · Enter new line · Esc cancel` : "Enter save · ⇧Enter new line · Esc cancel";
+    const hint = code ? `${MOD}Enter save · Enter new line · Esc cancel` : "Enter save · ⇧Enter new line · Esc cancel";
     const remove = placeAfter(e, editorBox(ta, hint));
     const fit = () => {
       ta.style.height = "auto";
@@ -554,13 +774,13 @@ function amendInPlace(s: St): Promise<string | null> {
       remove();
       e.style.display = "";
       editing = false;
-      scrollEl.focus();
+      refocus();
       res(v);
     };
     ta.addEventListener("keydown", (ev) => {
       ev.stopPropagation();
-      // Prose: Enter saves, Shift+Enter is a new line. Code: Enter is a new line; Shift+Enter or Cmd/Ctrl+Enter saves.
-      const save = ev.key === "Enter" && (code ? ev.shiftKey || ev.metaKey || ev.ctrlKey : !ev.shiftKey);
+      // Cmd/Ctrl+Enter saves in every editor. Prose: Enter saves too, Shift+Enter is a new line. Code: Enter is a new line.
+      const save = ev.key === "Enter" && (ev.metaKey || ev.ctrlKey || (!code && !ev.shiftKey));
       if (save) {
         ev.preventDefault();
         const v = ta.value.trim();
@@ -570,15 +790,47 @@ function amendInPlace(s: St): Promise<string | null> {
   });
 }
 
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
+/** A finger is the main pointer: lists select on tap and act through their buttons. */
+const COARSE = matchMedia("(pointer: coarse)");
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const MOD = MAC ? "⌘" : "Ctrl+";
 
-/** A textarea with a line under it that says which keys save and cancel. */
-function editorBox(ta: HTMLTextAreaElement, hint: string): HTMLElement {
+/**
+ * A field with a line under it that says which keys save and cancel. On a touch screen, where there
+ * is no Esc and no ⌘Enter, the line carries Cancel and Save buttons instead. They press the same
+ * keys on the field, so every editor keeps one way of saving and cancelling.
+ */
+let hintSeq = 0;
+function editorBox(ta: HTMLElement, hint: string, okLabel = "Save"): HTMLElement {
   const box = document.createElement("div");
   box.className = "editbox";
   const h = document.createElement("div");
   h.className = "edithint";
-  h.textContent = hint;
+  const keys = document.createElement("span");
+  keys.className = "keyhint";
+  keys.textContent = hint;
+  // The field's description is the line that says what Enter and Esc do.
+  if (hint) {
+    keys.id = `hint-${++hintSeq}`;
+    ta.setAttribute("aria-describedby", keys.id);
+  }
+  const btn = (label: string, init: KeyboardEventInit, cls: string) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = label;
+    // pointerdown, not click: keep the field focused, so its blur does not decide first.
+    b.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      ta.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
+    });
+    return b;
+  };
+  const acts = document.createElement("span");
+  acts.className = "acts";
+  acts.append(btn("Cancel", { key: "Escape" }, "cancel"), btn(okLabel, { key: "Enter", ctrlKey: true, metaKey: true }, "ok"));
+  h.append(keys, acts);
   box.append(ta, h);
   return box;
 }
@@ -606,7 +858,7 @@ function amendPassage(list: St[]): Promise<string | null> {
       remove();
       els.forEach((e) => (e.style.display = ""));
       editing = false;
-      scrollEl.focus();
+      refocus();
       res(v);
     };
     ta.addEventListener("keydown", (ev) => {
@@ -623,6 +875,12 @@ function amendPassage(list: St[]): Promise<string | null> {
 /** One undo step for several changes made together. */
 function snapshot(ids: string[]): void {
   undo.push({ ids, prev: ids.map((i) => ({ ...pick(byId.get(i)!) })), cur });
+}
+
+/** Mark the statements a whole-narrative action is about to change, so the person sees them before Enter. */
+function showScope(ids: string[]): void {
+  docEl.querySelectorAll(".st.scope").forEach((e) => e.classList.remove("scope"));
+  for (const id of ids) el(id)?.classList.add("scope");
 }
 
 function narrativeIds(s: St): string[] {
@@ -643,10 +901,12 @@ function keyOf(ev: KeyboardEvent): string {
 
 async function onKey(ev: KeyboardEvent): Promise<void> {
   if (editing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (doneEl.classList.contains("on")) return doneKey(ev);
   if (helpEl.classList.contains("on")) {
+    if (ev.key === "Tab" || ev.key === "Shift") return; // moving focus inside the dialog
+    // Esc or ? only close the help; any other key closes it and still does its job.
     helpEl.classList.remove("on");
-    ev.preventDefault();
-    return;
+    if (ev.key === "Escape" || keyOf(ev) === "?") return void ev.preventDefault();
   }
   if (narrEl.classList.contains("on")) return narrKey(ev);
   if (spikesEl.classList.contains("on")) return spikesKey(ev);
@@ -689,26 +949,36 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "a":
       if (many) {
         apply(sel, "approved");
-        toast(`Approved ${sel.length} statements`);
+        toast(`Approved ${sel.length} · U undoes`);
         afterSelection(sel);
         return nextPending();
       }
       apply([s.id], "approved", undefined, s.verdict === "approved" ? s.reason : undefined);
       return nextPending();
-    case "A": {
+    case "A":
+    case "D": {
+      // The whole narrative: show which statements first, then Enter acts on all of them and Esc changes nothing.
+      ev.preventDefault();
+      const approve = k === "A";
+      const one = approve ? "A approves" : "D declines";
+      if (!s.narrative)
+        return toast(state.statements.some((x) => x.narrative) ? `This statement is in no narrative. ${one} just this one; G lists the narratives` : `This review has no narratives. ${one} just this statement`, 5000);
       const ids = narrativeIds(s);
-      apply(ids, "approved");
-      if (ids.length > 1) toast(`Approved ${ids.length} statements in “${s.narrative}”`);
+      showScope(ids);
+      const verb = approve ? "approve" : "decline";
+      const reason = await askReason(el(s.id)!, "", "reason, optional", `${approve ? "Approve" : "Decline"} ${count(ids.length, "statement")} in “${s.narrative}” · Enter ${verb}s ${ids.length > 1 ? "all" : "it"} · Esc cancels`, `${approve ? "Approve" : "Decline"} ${ids.length}`);
+      showScope([]);
+      if (reason === null) return focusCur();
+      apply(ids, approve ? "approved" : "declined", undefined, reason || undefined);
+      toast(`${approve ? "Approved" : "Declined"} ${ids.length} in “${s.narrative}” · U undoes`, 4000);
       return nextPending();
     }
-    case "d":
-    case "D": {
+    case "d": {
       ev.preventDefault();
-      const ids = k === "D" ? narrativeIds(s) : sel;
-      const reason = await askReason(k === "D" ? el(s.id)! : lastEl, !many && s.verdict === "declined" ? s.reason : "");
-      apply(ids, "declined", undefined, reason ?? undefined);
-      if (k === "D" && ids.length > 1) toast(`Declined ${ids.length} statements in “${s.narrative}”`);
-      else if (many) toast(`Declined ${ids.length} statements`);
+      const reason = await askReason(lastEl, !many && s.verdict === "declined" ? s.reason ?? "" : "", "reason, optional", many ? `Decline ${sel.length} selected · Enter declines all · Esc cancels` : "Enter declines · Esc cancels", "Decline");
+      if (reason === null) return focusCur();
+      apply(sel, "declined", undefined, reason || undefined);
+      if (many) toast(`Declined ${sel.length} · U undoes`);
       afterSelection(sel);
       return nextPending();
     }
@@ -740,10 +1010,11 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
       ev.preventDefault();
       const text = await askReason(el(s.id)!, s.comment ?? "", "comment to pivot on after the review (Enter to save, Esc to cancel)");
       if (text !== null) {
+        const was = s.comment ?? "";
         s.comment = text || undefined;
         rerender(s.id);
         bar();
-        save(() => backend.comment(s.id, text));
+        queueSave({ kind: "comment", id: s.id, text, expect: was });
       }
       return focusCur();
     }
@@ -788,21 +1059,76 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
 }
 
 async function finish(): Promise<void> {
-  const s = summary();
-  if (s.pending > 0 && !finishArmed) {
-    finishArmed = true;
-    return toast(`${s.pending} still pending. ⇧Enter again to finish anyway`);
+  // A verdict made a moment ago is usually still on its way: wait for it rather than refuse.
+  if (outbox.length && !offline) await idle();
+  if (outbox.length) {
+    void pump();
+    return toast(waitingToSave(), 6000);
   }
-  finishArmed = false;
+  // The finish screen is the check: it shows the tally, what is still pending, and every decline, amendment and note.
   await overallComment(true);
 }
 
-/** The overall comment: what the agent should do next. On finish, Enter also finishes the review. */
+function clip(t: string, n = 90): string {
+  const one = t.replace(/\s+/g, " ").trim();
+  return one.length > n ? one.slice(0, n - 1) + "…" : one;
+}
+
+/** What the agent will get: the tally, then each statement that asks for a change or carries a note. */
+function tallyHtml(): string {
+  const s = summary();
+  const parts = [
+    `${s.approved} approved`,
+    s.declined ? `<span class="v-declined">${s.declined} declined</span>` : "",
+    s.amended ? `<span class="v-amended">${s.amended} amended</span>` : "",
+    s.spike ? `<span class="v-spike">${count(s.spike, "spike")}</span>` : "",
+    s.pending ? `<span class="warn">${s.pending} still pending</span>` : "",
+  ].filter(Boolean);
+  return `${count(s.total, "statement")} · ${parts.join(" · ")}`;
+}
+
+function finishSummaryHtml(): string {
+  const label: Partial<Record<Verdict, string>> = { declined: "declined", amended: "amended", spike: "spike" };
+  const rows = order
+    .map((id) => byId.get(id)!)
+    .filter((x) => label[x.verdict] || x.comment)
+    .map((x) => {
+      const v = label[x.verdict] ?? "note";
+      const change = x.verdict === "amended" ? ` <span class="v-amended">→ ${esc(clip(x.amendment ?? ""))}</span>` : "";
+      const why = x.reason ? ` <span class="muted">· ${esc(clip(x.reason, 120))}</span>` : "";
+      const note = x.comment ? ` <span class="v-note">✎ ${esc(clip(x.comment, 120))}</span>` : "";
+      return `<div class="fin"><span class="v-${label[x.verdict] ? x.verdict : "note"}">${v}</span><span>${esc(clip(x.raw))}${change}${why}${note}</span></div>`;
+    });
+  return `<p class="tally">${tallyHtml()}</p>${rows.length ? `<div class="fins">${rows.join("")}</div>` : ""}`;
+}
+
+function waitingToSave(): string {
+  const n = count(outbox.length, "change");
+  return offline ? `Can't finish yet: ${n} waiting for the review server. They save as soon as it answers` : `Can't finish yet: ${n} still saving. Try again in a moment`;
+}
+
+/**
+ * The overall comment: what the agent should do next. On finish it is the finish screen: the tally
+ * and every change above it. Enter is a new line; Cmd/Ctrl+Enter saves or finishes; Esc goes back.
+ */
 function overallComment(finishing: boolean): Promise<void> {
   editing = true;
   const box = $("overall");
   const ta = $<HTMLTextAreaElement>("overallText");
-  $("overallHint").textContent = finishing ? "Enter finishes the review · Shift+Enter new line · Esc back to the review" : "Enter saves · Shift+Enter new line · Esc cancels";
+  $("overallTitle").textContent = finishing ? "Finish the review" : "Overall comment";
+  $("overallSummary").innerHTML = finishing ? finishSummaryHtml() : "";
+  toastEl.classList.remove("on");
+  $("overallLead").textContent = finishing ? "Overall comment, optional: what should happen next with this document? The agent reads it first." : "What should happen next with this document? Optional; the agent reads it first.";
+  $("overallHint").textContent = finishing ? `${MOD}Enter finishes the review · Enter new line · Esc back to the review` : `${MOD}Enter saves · Enter new line · Esc cancels`;
+  // Touch: the same two keys as buttons.
+  const press = (init: KeyboardEventInit) => (ev: Event) => {
+    ev.preventDefault();
+    ta.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
+  };
+  $("overallOk").textContent = finishing ? "Finish the review" : "Save";
+  $("overallBack").textContent = finishing ? "Back to the review" : "Cancel";
+  $("overallOk").onpointerdown = press({ key: "Enter", ctrlKey: true, metaKey: true });
+  $("overallBack").onpointerdown = press({ key: "Escape" });
   ta.value = state.comment ?? "";
   box.classList.add("on");
   ta.focus();
@@ -811,33 +1137,104 @@ function overallComment(finishing: boolean): Promise<void> {
       box.classList.remove("on");
       ta.onkeydown = null;
       editing = false;
-      scrollEl.focus();
+      refocus();
       res();
     };
     ta.onkeydown = (ev) => {
       ev.stopPropagation();
       if (ev.key === "Escape") return close();
-      if (ev.key !== "Enter" || ev.shiftKey) return;
+      if (ev.key !== "Enter" || !(ev.metaKey || ev.ctrlKey)) return;
       ev.preventDefault();
       const text = ta.value.trim();
       state.comment = text || undefined;
       close();
       if (finishing) void doFinish(text);
-      else save(() => backend.comment(undefined, text));
+      else queueSave({ kind: "comment", text });
     };
   });
 }
 
 async function doFinish(comment: string): Promise<void> {
+  await idle();
+  if (outbox.length) return toast(waitingToSave(), 6000);
   try {
-    await saving;
-    await backend.finish(state, comment);
+    const how = await backend.finish(state, comment);
     state.finished = true;
     bar();
-    toast("Review finished");
-    if (queue) setTimeout(() => location.assign("/queue"), 900);
+    channel?.postMessage("saved");
+    await showDone(how);
   } catch (e) {
-    toast(`Could not finish: ${(e as Error).message}`);
+    const f = failure(e);
+    if (f.kind === "offline") {
+      offline = true;
+      bar();
+      return toast("Could not finish: the review server is not answering. Everything is kept on this page; press ⇧Enter again once it answers", 6000);
+    }
+    toast(`Could not finish: ${f.message}`, 6000);
+  }
+}
+
+// ---------- the end of a review ----------
+
+/** One mark per statement in document order, in CriticMarkup's spirit: = kept, - declined, ~ amended. */
+const MARK: Record<Verdict, string> = { approved: "=", declined: "-", amended: "~", spike: "?", pending: "." };
+
+/**
+ * The review is done: the document gives way to a receipt. What was decided, where it was
+ * written, who has it now, and what comes next. Nothing moves on until the person says so.
+ */
+async function showDone(how: "sent" | "saved"): Promise<void> {
+  // The folder recedes; the file name is what the eye looks for.
+  const name = (p: string) => {
+    const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1;
+    return `<span class="muted">${esc(p.slice(0, i))}</span>${esc(p.slice(i))}`;
+  };
+  const ledger = state.ledgerPath ?? state.path.replace(/(\.md|\.markdown)?$/i, ".mrgn.json");
+  $("doneTitle").textContent = `${state.file} is reviewed`;
+  $("doneTally").innerHTML = tallyHtml();
+  $("doneStrip").innerHTML = order.map((id) => byId.get(id)!.verdict).map((v) => `<span class="${v}">${MARK[v]}</span>`).join("");
+  const who =
+    backend.mode === "mcp"
+      ? how === "sent"
+        ? "Sent to the agent in this chat."
+        : "The agent reads it with mrgn_result."
+      : queue
+        ? "The queue run prints every result when it ends."
+        : "The mrgn command that opened this review has printed the result.";
+  $("doneWhere").innerHTML =
+    `<div class="where"><div class="p">${name(state.path)}</div><div class="muted">your verdicts, written into the file as CriticMarkup</div></div>` +
+    `<div class="where"><div class="p">${name(ledger)}</div><div class="muted">the ledger: every verdict, reason and note</div></div>` +
+    `<p class="muted">${who}</p>`;
+  $("doneComment").innerHTML = state.comment ? `Your note to the agent: “${esc(clip(state.comment, 240))}”` : "";
+  let next = "You can close this tab.";
+  if (backend.mode === "mcp") next = "<kbd>Esc</kbd> back to the review, if you want to change a verdict";
+  else if (queue) {
+    const peek = await fetch(`/queue/next?done=${encodeURIComponent(state.path)}`)
+      .then((r) => r.json())
+      .catch(() => ({}));
+    next = peek.file
+      ? `Next in the queue: <b>${esc(peek.file)}</b>${peek.waiting > 1 ? ` <span class="muted">and ${peek.waiting - 1} more</span>` : ""}<br><kbd>Enter</kbd> opens it`
+      : "That was the last document in the queue. You can close this tab.";
+  }
+  $("doneNext").innerHTML = next;
+  doneEl.classList.add("on");
+  document.body.classList.add("done");
+  document.title = `${state.file} · reviewed · mrgn`;
+  requestAnimationFrame(() => requestAnimationFrame(() => doneEl.classList.add("in")));
+}
+
+const doneEl = $("done");
+
+function doneKey(ev: KeyboardEvent): void {
+  if (ev.key === "Enter" && queue) {
+    ev.preventDefault();
+    return location.assign("/queue");
+  }
+  if (ev.key === "Escape" && backend.mode === "mcp") {
+    doneEl.classList.remove("on", "in");
+    document.body.classList.remove("done");
+    document.title = `${state.file} · mrgn`;
+    focusCur(false);
   }
 }
 
@@ -849,7 +1246,7 @@ let spikeSel = 0;
 async function openSpikes(): Promise<void> {
   // Load fresh: an agent may have added findings, or another tab or process changed spikes.
   // Wait for saves still on their way, so a spike marked a moment ago is on the server too.
-  await saving;
+  await idle();
   await refresh();
   state.spikes = reconcileSpikes(state.spikes);
   if (!state.spikes.length) {
@@ -869,6 +1266,7 @@ async function openSpikes(): Promise<void> {
   spikeSel = Math.max(0, state.spikes.findIndex((x) => x.id === order[cur]));
   // Only an MCP Apps host can take the brief straight into the agent's chat; a browser tab copies it.
   $("spikeP").textContent = backend.mode === "mcp" ? "P send to the agent" : "P copy research brief";
+  $("spikePBtn").textContent = backend.mode === "mcp" ? "Send to agent" : "Copy brief";
   paintSpikes();
   spikesEl.classList.add("on");
 }
@@ -918,7 +1316,7 @@ function paintSpikes(): void {
 
 function closeSpikes(): void {
   spikesEl.classList.remove("on");
-  scrollEl.focus();
+  refocus();
 }
 
 function jumpTo(id: string): void {
@@ -941,7 +1339,7 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
   else if (sp.earlier && k === "x") {
     state.spikes.splice(spikeSel, 1);
     spikeSel = Math.max(0, Math.min(spikeSel, state.spikes.length - 1));
-    save(() => backend.decide([sp.id], "pending"));
+    queueSave({ kind: "decide", ids: [sp.id], verdict: "pending" });
     toast("Earlier spike dropped");
     bar();
     if (!state.spikes.length) return closeSpikes();
@@ -978,13 +1376,18 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
 
 /** Pick up findings and claims that agents add while the page is open. */
 async function refresh(): Promise<void> {
+  const before = edits;
   try {
     const fresh = await backend.load();
-    state.spikes = reconcileSpikes(fresh.spikes ?? []);
-    if (offline) {
-      offline = false;
-      bar();
+    // The server answers again: send what waited. Without anything waiting, the page is simply back.
+    if (outbox.length) void pump();
+    else if (offline) offline = false;
+    // Verdicts that differ with nothing of this page's in flight were saved by another tab or window.
+    if (!outbox.length && !sending && edits === before) {
+      const n = adopt(fresh);
+      if (n) toast(`Another tab changed ${count(n, "statement")}. This page now shows them`);
     }
+    state.spikes = reconcileSpikes(fresh.spikes ?? []);
     for (const f of fresh.statements) {
       const s = byId.get(f.id);
       if (!s || (s.findings?.at ?? "") === (f.findings?.at ?? "")) continue;
@@ -1024,7 +1427,13 @@ function openNarratives(): void {
   narrSel = Math.max(0, narrNames.indexOf(byId.get(order[cur])?.narrative ?? ""));
   paintNarr();
   narrEl.classList.add("on");
-  list.querySelectorAll<HTMLElement>(".row").forEach((r) => r.addEventListener("click", () => jumpNarr(Number(r.dataset.i))));
+  list.querySelectorAll<HTMLElement>(".row").forEach((r) =>
+    r.addEventListener("click", () => {
+      if (!COARSE.matches) return jumpNarr(Number(r.dataset.i));
+      narrSel = Number(r.dataset.i);
+      paintNarr();
+    }),
+  );
 }
 
 function paintNarr(): void {
@@ -1047,6 +1456,41 @@ function narrKey(ev: KeyboardEvent): void {
   else if (ev.key === "ArrowUp" || k === "k") narrSel = Math.max(0, narrSel - 1);
   else if (ev.key === "Enter") return jumpNarr(narrSel);
   paintNarr();
+}
+
+// ---------- dialogs ----------
+
+/**
+ * The overlays are modal dialogs: opening one moves focus into it, Tab stays inside, and closing
+ * it puts focus back on the statement. Watching the class keeps every open and close path covered.
+ */
+function wireDialogs(): void {
+  const focusables = (d: HTMLElement) => [...d.querySelectorAll<HTMLElement>("textarea, input, button, [tabindex]:not([tabindex='-1'])")].filter((x) => x.offsetParent !== null);
+  for (const d of document.querySelectorAll<HTMLElement>(".overlay")) {
+    new MutationObserver(() => {
+      const open = d.classList.contains("on");
+      if (open === (d.dataset.open === "1")) return;
+      d.dataset.open = open ? "1" : "";
+      if (open) {
+        const box = d.querySelector<HTMLElement>(".box")!;
+        if (!d.contains(document.activeElement)) (focusables(d)[0] ?? box).focus({ preventScroll: true });
+      } else if (!editing) refocus();
+    }).observe(d, { attributes: true, attributeFilter: ["class"] });
+  }
+  document.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key !== "Tab") return;
+      const d = document.querySelector<HTMLElement>(".overlay.on");
+      if (!d) return;
+      const f = focusables(d);
+      ev.preventDefault();
+      if (!f.length) return d.querySelector<HTMLElement>(".box")!.focus();
+      const i = f.indexOf(document.activeElement as HTMLElement);
+      f[(i + (ev.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+    },
+    true,
+  );
 }
 
 // ---------- boot ----------
@@ -1072,12 +1516,65 @@ async function boot(): Promise<void> {
   const resume = state.cursor ? order.indexOf(state.cursor) : -1;
   cur = resume >= 0 ? resume : firstPending >= 0 ? firstPending : 0;
   render();
-  scrollEl.focus();
+  wireDialogs();
+  refocus();
+  new ResizeObserver(gutter).observe(docEl);
+  void document.fonts?.ready.then(gutter);
+  if (resume >= 0) reorient("Back at");
   document.addEventListener("keydown", (e) => void onKey(e));
-  // While spikes are open, check for findings from agents every few seconds.
+  // Another tab on this review says it saved something: show it now rather than at the next check.
+  try {
+    channel = new BroadcastChannel(`mrgn:${state.sessionId}`);
+    channel.onmessage = () => void (!editing && refresh());
+  } catch {
+    /* no BroadcastChannel (some embedded hosts): the regular check below still catches up */
+  }
+  // Check every few seconds for findings from agents and for changes made in another tab. In an
+  // MCP host each check is a tool call, so there it runs only while something is expected.
   setInterval(() => {
-    if (!state.finished && !editing && (offline || state.spikes.some((x) => x.status !== "answered"))) void refresh();
+    if (state.finished || editing || document.hidden) return;
+    if (backend.mode === "http" || offline || state.spikes.some((x) => x.status !== "answered")) void refresh();
   }, 4000);
+  // Coming back after a while: say where you are before you have to look for it.
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return void (hiddenAt = Date.now());
+    if (hiddenAt && Date.now() - hiddenAt > 5 * 60_000 && !state.finished) reorient("Still at");
+    if (!editing && !state.finished) void refresh();
+  });
+  window.addEventListener("online", () => void pump());
+  // Closing the tab with changes still waiting would lose them: ask first.
+  window.addEventListener("beforeunload", (e) => {
+    if (!outbox.length) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
+  // Touch: the buttons in the spikes and narratives dialogs press the same keys a keyboard would.
+  document.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".overlay .acts button[data-key], .overlay .acts button[data-narr]");
+    if (!b) return;
+    if (b.dataset.narr) {
+      // Whole narrative: go to it, then ⇧A or ⇧D shows the scope and asks, as on a keyboard.
+      const k = b.dataset.narr;
+      jumpNarr(narrSel);
+      return void onKey(new KeyboardEvent("keydown", { key: k, code: "Key" + k, shiftKey: true, cancelable: true }));
+    }
+    const key = b.dataset.key!;
+    void onKey(new KeyboardEvent("keydown", { key, code: key.length === 1 ? "Key" + key.toUpperCase() : "", cancelable: true }));
+  });
+  barEl.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest(".spkc")) void openSpikes();
+    else if (t.closest(".nv")) openNarratives();
+  });
+  // The thumb bar on touch screens presses the same keys a keyboard would.
+  $("touch").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-key]");
+    if (!b) return;
+    const [key, shift] = [b.dataset.key!, b.dataset.shift === "1"];
+    const code = key.length === 1 ? "Key" + key.toUpperCase() : "";
+    void onKey(new KeyboardEvent("keydown", { key: shift && key.length === 1 ? key.toUpperCase() : key, code, shiftKey: shift, cancelable: true }));
+  });
   docEl.addEventListener("click", (e) => {
     const t = (e.target as HTMLElement).closest(".st") as HTMLElement | null;
     if (!t || editing) return;
@@ -1091,5 +1588,8 @@ async function boot(): Promise<void> {
 
 boot().catch((e) => {
   $("empty").style.display = "block";
-  $("empty").textContent = `Could not load the review: ${e?.message ?? e}`;
+  $("empty").textContent =
+    failure(e).kind === "offline"
+      ? "Could not load the review: the review server is not answering. If mrgn has stopped, run it again on this file."
+      : `Could not load the review: ${e?.message ?? e}`;
 });

@@ -1,6 +1,6 @@
 {
   "name": "@mrgn/cli",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "description": "Review with focus: mrgn puts each statement of a long Markdown document in focus, and you approve, decline or amend it with a single key. CLI, MCP server with inline UI, and an agent skill.",
   "scripts": {
     "build": "tsc && node build-ui.mjs && chmod +x dist/cli.js",

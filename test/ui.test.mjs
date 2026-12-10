@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,7 +66,7 @@ test("Shift+S lists every spike the counter counts, on a new document and after 
     await new Promise((r) => p.on("exit", r));
     await spike(pg, "why four");
     await pg.waitForTimeout(300);
-    assert.match(await text(pg, "#bar"), /Not connected: changes are not saved/);
+    assert.match(await text(pg, "#bar"), /Not connected · 1 change waiting to save/);
     assert.match(await text(pg, "#bar"), /4 spikes/);
     await pg.keyboard.press("Shift+S");
     await pg.waitForSelector("#spikes.on");
@@ -104,6 +104,336 @@ test("a server that refuses spikes (an older mrgn) shows why in the bar, and Shi
     await pg.keyboard.press("Shift+S");
     await pg.waitForSelector("#spikes.on");
     assert.match(await text(pg, "#spikeList"), /why one .*not saved yet/);
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("verdicts made while the server does not answer wait, block finishing, and save when it answers", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n- Third claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    // Nothing answers: as if the machine slept or the connection dropped.
+    await pg.route("**/api/**", (r) => r.abort("connectionrefused"));
+    await pg.keyboard.press("a");
+    await pg.keyboard.press("a");
+    await pg.waitForTimeout(300);
+    assert.match(await text(pg, "#bar"), /Not connected · 2 changes waiting to save/);
+    assert.doesNotMatch(await text(pg, "#bar"), /Failed to fetch/);
+    await pg.keyboard.press("Shift+Enter");
+    assert.match(await text(pg, "#toast"), /Can't finish yet: 2 changes waiting for the review server/);
+    assert.equal(await pg.locator("#overall.on").count(), 0, "no finish while changes wait");
+
+    await pg.unroute("**/api/**");
+    await pg.waitForFunction(() => !document.getElementById("bar").textContent.includes("Not connected"), null, { timeout: 8000 });
+    const st = await (await fetch(new URL("state", (await url).replace("/s/", "/api/s/") + "/"))).json();
+    assert.equal(st.statements.filter((x) => x.verdict === "approved").length, 2, "both waited and were saved");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("two tabs on one review show each other's verdicts and cannot overwrite them", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const ctx = await b.newContext();
+    const one = await ctx.newPage();
+    const two = await ctx.newPage();
+    await one.goto(await url);
+    await two.goto(await url);
+    await one.waitForSelector(".st");
+    await two.waitForSelector(".st");
+    // Tab two misses the news (as a tab in another browser would) and acts on what it showed.
+    await two.route("**/state", (r) => r.abort());
+    await one.keyboard.press("a");
+    await one.waitForTimeout(300);
+    await two.keyboard.press("d");
+    await two.keyboard.press("Enter");
+    await two.waitForTimeout(400);
+    assert.match(await text(two, "#toast"), /Another tab changed this statement first/);
+    await two.unroute("**/state");
+    // With news flowing again, tab two shows tab one's verdict.
+    await one.keyboard.press("d");
+    await one.keyboard.press("Enter");
+    await two.waitForFunction(() => document.querySelectorAll(".st.declined").length === 1 && document.querySelectorAll(".st.approved").length === 1, null, { timeout: 6000 });
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("⇧Enter opens a finish screen with the tally and every change; Enter is a new line, ⌘/Ctrl+Enter finishes", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n- Third claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("a");
+    await pg.keyboard.press("d");
+    await pg.keyboard.type("No data");
+    await pg.keyboard.press("Enter");
+    await pg.waitForTimeout(200);
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    const fin = await text(pg, "#overall");
+    assert.match(fin, /Finish the review/);
+    assert.match(fin, /3 statements · 1 approved · 1 declined · 1 still pending/);
+    assert.match(fin, /declined\s*Second claim\. · No data/);
+    await pg.keyboard.type("Rework the second claim.");
+    await pg.keyboard.press("Enter");
+    await pg.keyboard.type("Then send it back.");
+    assert.equal(await pg.locator("#overall.on").count(), 1, "Enter is a new line, not finish");
+    // Esc goes back to the review without finishing.
+    await pg.keyboard.press("Escape");
+    assert.equal(await pg.locator("#overall.on").count(), 0);
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    await pg.keyboard.type("Rework the second claim.");
+    await pg.keyboard.press("ControlOrMeta+Enter");
+    // The document gives way to a receipt: the tally, where it was written, what comes next.
+    await pg.waitForSelector("#done.on");
+    const done = await text(pg, "#done");
+    assert.match(done, /doc\.md is reviewed/);
+    assert.match(done, /3 statements · 1 approved · 1 declined · 1 still pending/);
+    assert.match(done, /doc\.mrgn\.json\s*the ledger/);
+    assert.match(done, /Your note to the agent: “Rework the second claim\.”/);
+    assert.match(done, /You can close this tab/);
+    assert.equal(await text(pg, "#doneStrip"), "=-.");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("⇧D shows the whole narrative before declining it; Esc changes nothing; no narrative says so", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n- Third claim.\n- Fourth claim.\n");
+  const seg = spawn(process.execPath, [cli, "segment", f]);
+  let out = "";
+  seg.stdout.on("data", (d) => (out += d));
+  await new Promise((r) => seg.on("exit", r));
+  const ids = JSON.parse(out).map((x) => x.id);
+  const nf = join(dir, "n.json");
+  writeFileSync(nf, JSON.stringify({ [ids[0]]: "growth story", [ids[2]]: "growth story", [ids[3]]: "growth story" }));
+  const p = spawn(process.execPath, [cli, f, "--no-open", "--narratives", nf], { env: { ...process.env, MRGN_HOME: join(dir, "home") } });
+  let err = "";
+  const url = await new Promise((res) => p.stderr.on("data", (d) => { err += d; const m = /(http:\/\/127\.0\.0\.1:\d+\/\S+)/.exec(err); if (m) res(m[1]); }));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("Shift+D");
+    await pg.waitForSelector(".edithint");
+    assert.equal(await pg.locator(".st.scope").count(), 3, "the three statements of the narrative are marked");
+    assert.match(await text(pg, ".edithint"), /Decline 3 statements in “growth story” · Enter declines all · Esc cancels/);
+    await pg.keyboard.press("Escape");
+    assert.equal(await pg.locator(".st.declined").count(), 0, "Esc declines nothing");
+    assert.equal(await pg.locator(".st.scope").count(), 0);
+    await pg.keyboard.press("Shift+D");
+    await pg.keyboard.press("Enter");
+    await pg.waitForTimeout(200);
+    assert.equal(await pg.locator(".st.declined").count(), 3);
+    assert.match(await text(pg, "#toast"), /Declined 3 in “growth story” · U undoes/);
+    // The one statement outside the narrative.
+    await pg.keyboard.press("Shift+D");
+    assert.match(await text(pg, "#toast"), /This statement is in no narrative\. D declines just this one/);
+    assert.equal(await pg.locator(".st.declined").count(), 3);
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("in a queue, the end page names the next document and Enter opens it", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const home = join(dir, "home");
+  for (const n of ["first", "second", "third"]) writeFileSync(join(dir, n + ".md"), `# ${n}\n\n- One claim.\n`);
+  const env = { ...process.env, MRGN_HOME: home };
+  await new Promise((r) => spawn(process.execPath, [cli, "queue", "add", ...["first", "second", "third"].map((n) => join(dir, n + ".md"))], { env }).on("exit", r));
+  const p = spawn(process.execPath, [cli, "queue", "--no-open"], { env });
+  let err = "";
+  const url = await new Promise((res) => p.stderr.on("data", (d) => { err += d; const m = /(http:\/\/127\.0\.0\.1:\d+\/queue)/.exec(err); if (m) res(m[1]); }));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("a");
+    await pg.keyboard.press("Shift+Enter");
+    await pg.waitForSelector("#overall.on");
+    await pg.keyboard.press("ControlOrMeta+Enter");
+    await pg.waitForSelector("#done.on");
+    assert.match(await text(pg, "#doneNext"), /Next in the queue: second\.md and 1 more\s*Enter opens it/);
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction(() => document.title.startsWith("second.md"));
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("the margin marks decided statements, the bar says where you are, and a reopened review says where you left off", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n## Market\n\n- First claim.\n- Second claim.\n\n## Team\n\n- Third claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("a");
+    await pg.keyboard.press("d");
+    await pg.keyboard.press("Enter");
+    await pg.waitForTimeout(200);
+    assert.equal(await pg.evaluate(() => [...document.querySelectorAll("#gutter span:not(.caret)")].map((x) => x.textContent).join("")), "=-");
+    assert.match(await text(pg, "#bar .l"), /doc\.md›?\s*Team/);
+    await pg.waitForTimeout(1200); // the position is saved about once a second
+    const again = await b.newPage();
+    await again.goto(await url);
+    await again.waitForSelector(".st");
+    assert.match(await text(again, "#toast"), /Back at 3 of 3 · Team · 1 declined · 1 pending/);
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("on a touch screen the thumb bar reviews without a keyboard, and editors and the finish screen have buttons", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n- Third claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const pg = await ctx.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector("#touch button.primary", { state: "visible" });
+    await pg.tap("#touch button.primary"); // Approve
+    await pg.tap("#touch button:text('Decline')");
+    await pg.tap(".edithint .acts .cancel"); // no Esc on a phone: Cancel changes nothing
+    assert.equal(await pg.locator(".st.declined").count(), 0);
+    await pg.tap("#touch button:text('Decline')");
+    await pg.fill("input.reason", "No data");
+    await pg.tap(".edithint .acts .ok");
+    await pg.waitForTimeout(200);
+    assert.equal(await pg.locator(".st.declined").count(), 1);
+    await pg.tap("#touch button:text('Undo')");
+    await pg.waitForTimeout(100);
+    assert.equal(await pg.locator(".st.declined").count(), 0);
+    await pg.tap("#touch button:text('Finish')");
+    await pg.waitForSelector("#overall.on");
+    assert.equal(await pg.locator("#touch").isVisible(), false, "the thumb bar steps aside for the finish screen");
+    await pg.tap("#overallOk");
+    await pg.waitForSelector("#done.on");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("assistive tech: the current statement is marked and focused, verdicts are announced, overlays are modal dialogs", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st[aria-current]");
+    assert.equal(await pg.evaluate(() => document.activeElement === document.querySelector(".st[aria-current]")), true);
+    await pg.keyboard.press("a");
+    await pg.waitForFunction(() => document.getElementById("sr").textContent === "approved");
+    assert.equal(await pg.getAttribute(".st.approved", "aria-description"), "approved");
+    // Help is a modal dialog: focus goes in, Tab stays in, Esc closes and focus comes back.
+    await pg.keyboard.press("?");
+    await pg.keyboard.press("Tab");
+    assert.equal(await pg.evaluate(() => document.getElementById("help").contains(document.activeElement)), true);
+    await pg.keyboard.press("Escape");
+    assert.equal(await pg.evaluate(() => document.activeElement?.classList.contains("st")), true);
+    // Closing help with another key still does that key's job.
+    await pg.keyboard.press("?");
+    await pg.keyboard.press("d");
+    assert.equal(await pg.getAttribute("input.reason", "aria-label"), "reason, optional");
+    assert.match(await pg.evaluate(() => document.getElementById(document.querySelector("input.reason").getAttribute("aria-describedby")).textContent), /Enter declines/);
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("browser tabs get the page without the MCP Apps SDK", async () => {
+  const web = readFileSync(new URL("../dist/ui-web.html", import.meta.url), "utf8");
+  const mcp = readFileSync(new URL("../dist/ui.html", import.meta.url), "utf8");
+  assert.ok(web.length < mcp.length / 4, `web ${web.length} vs mcp ${mcp.length}`);
+  assert.ok(!web.includes("ui/initialize") && mcp.includes("ui/initialize"));
+});
+
+test("on touch, the spike count opens the spikes list, and its buttons decide without a keyboard", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const pg = await ctx.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector("#touch button.primary", { state: "visible" });
+    await pg.tap("#touch button:text('Spike')");
+    await pg.fill("input.reason", "Check the source");
+    await pg.tap(".edithint .acts .ok");
+    await pg.waitForSelector("#bar .spkc");
+    await pg.tap("#bar .spkc");
+    await pg.waitForSelector("#spikes.on");
+    await pg.tap("#spikes .acts button:text('Approve')");
+    await pg.waitForTimeout(200);
+    assert.equal(await pg.locator(".st.approved").count(), 1);
+    assert.equal(await pg.locator("#spikes.on").count(), 0, "the list closes when its last spike is decided");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("keyboard focus shows as a caret in the margin beside the current statement", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("k");
+    await pg.waitForTimeout(100);
+    const caret = pg.locator("#gutter .caret");
+    assert.equal(await caret.isVisible(), true);
+    const [c, s] = await Promise.all([caret.boundingBox(), pg.locator(".st.cur").boundingBox()]);
+    assert.ok(Math.abs(c.y + c.height / 2 - (s.y + s.height / 2)) < 12, "on the current statement's line");
+    assert.ok(c.x < s.x, "in the margin, left of the text");
   } finally {
     await b.close();
     p.kill();
