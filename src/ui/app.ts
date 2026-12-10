@@ -7,6 +7,7 @@ interface Findings {
   at: string;
 }
 interface Spike {
+  /** Empty while the spike exists only on this page: the server has not confirmed it. */
   key: string;
   status: "open" | "claimed" | "answered";
   id: string;
@@ -72,6 +73,8 @@ let backend: Backend;
 let editing = false;
 let finishArmed = false;
 let queue: { position: number; total: number } | undefined;
+/** Set when the review server stops answering: changes made since then are not saved. */
+let offline = false;
 const undo: { ids: string[]; prev: Pick<St, "verdict" | "amendment" | "reason">[]; cur: number }[] = [];
 
 // ---------- backends ----------
@@ -84,7 +87,11 @@ function httpBackend(api: string): Backend {
   };
   return {
     mode: "http",
-    load: async () => (await fetch(api + "/state")).json(),
+    load: async () => {
+      const r = await fetch(api + "/state");
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText);
+      return r.json();
+    },
     decide: async (ids, verdict, amendment, reason) => void (await post("/decide", { ids, verdict, amendment, reason })),
     finish: async (_st, comment) => void (await post("/finish", { comment })),
     comment: async (id, text) => void (await post("/comment", { id, text })),
@@ -102,6 +109,7 @@ function mcpBackend(): Promise<Backend> {
       mode: "mcp",
       load: async () => {
         const r = await app.callServerTool({ name: `${toolPrefix}_ui_state`, arguments: { session_id: sessionId } });
+        if (r.isError || !r.structuredContent) throw new Error(String((r.content?.[0] as any)?.text ?? "Review not found"));
         return r.structuredContent as unknown as State;
       },
       decide: async (ids, verdict, amendment, reason) => {
@@ -346,6 +354,7 @@ function bar(): void {
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
+    offline ? `<span class="warn">Not connected: changes are not saved</span>` : "",
     s.spike ? `<span class="spkc">? ${s.spike} spike${s.spike > 1 ? "s" : ""}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
     queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
     st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
@@ -384,9 +393,15 @@ function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: str
   finishArmed = false;
   if (verdict !== "spike") state.spikes = state.spikes.filter((x) => !ids.includes(x.id));
   bar();
-  saving = saving.then(() => backend.decide(ids, verdict, amendment, reason)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+  saving = saving.then(() => backend.decide(ids, verdict, amendment, reason)).catch(notSaved);
   // A new or changed spike gets its key and brief from the server.
   if (verdict === "spike") saving = saving.then(refresh);
+}
+
+function notSaved(e: unknown): void {
+  offline = true;
+  bar();
+  toast(`Not saved: ${(e as Error).message}`, 4000);
 }
 
 function pick(s: St) {
@@ -700,7 +715,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
         s.comment = text || undefined;
         rerender(s.id);
         bar();
-        saving = saving.then(() => backend.comment(s.id, text)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+        saving = saving.then(() => backend.comment(s.id, text)).catch(notSaved);
       }
       return focusCur();
     }
@@ -780,7 +795,7 @@ function overallComment(finishing: boolean): Promise<void> {
       state.comment = text || undefined;
       close();
       if (finishing) void doFinish(text);
-      else saving = saving.then(() => backend.comment(undefined, text)).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+      else saving = saving.then(() => backend.comment(undefined, text)).catch(notSaved);
     };
   });
 }
@@ -805,7 +820,10 @@ let spikeSel = 0;
 
 async function openSpikes(): Promise<void> {
   // Load fresh: an agent may have added findings, or another tab or process changed spikes.
+  // Wait for saves still on their way, so a spike marked a moment ago is on the server too.
+  await saving;
   await refresh();
+  state.spikes = reconcileSpikes(state.spikes);
   if (!state.spikes.length) {
     const other = state.elsewhere ?? [];
     if (!other.length) return toast("No spikes. Press S on a statement that needs research.");
@@ -829,6 +847,25 @@ async function openSpikes(): Promise<void> {
 
 const spikeHintHtml = document.getElementById("spikeHint")?.innerHTML ?? "";
 
+/**
+ * The spikes view lists exactly the statements marked as spikes on this page, the same ones the
+ * counter counts, in document order. The server adds keys, briefs, claims and findings; a spike
+ * it has not confirmed (a save that failed, a review server that stopped) is still listed.
+ * Spikes from an earlier revision come only from the server and go last.
+ */
+function reconcileSpikes(server: Spike[]): Spike[] {
+  const known = new Map(server.filter((x) => !x.earlier).map((x) => [x.id, x]));
+  const here = order
+    .map((id) => byId.get(id)!)
+    .filter((s) => s.verdict === "spike")
+    .map((s): Spike => {
+      const sp = known.get(s.id);
+      const question = s.reason ?? sp?.question ?? "";
+      return sp ? { ...sp, question } : { key: "", status: "open", id: s.id, text: s.raw, question, brief: "", findings: s.findings };
+    });
+  return [...here, ...server.filter((x) => x.earlier)];
+}
+
 function paintSpikes(): void {
   const label = { open: "open", claimed: "being researched", answered: "findings in" };
   $("spikeList").innerHTML = state.spikes
@@ -839,7 +876,7 @@ function paintSpikes(): void {
       return `<div class="spike${i === spikeSel ? " sel" : ""}${sp.earlier ? " earlier" : ""}" data-i="${i}">
         <div class="q">? ${esc(sp.question || "needs research")}</div>
         <div class="txt">${esc(sp.text)}</div>
-        <div class="muted">${old}<span class="st-${sp.status}">${label[sp.status]}</span>${who} · ${sp.key}</div>${found}</div>`;
+        <div class="muted">${old}${sp.key ? `<span class="st-${sp.status}">${label[sp.status]}</span>${who} · ${sp.key}` : `<span class="warn">not saved yet</span>`}</div>${found}</div>`;
     })
     .join("");
   $("spikeList").querySelectorAll<HTMLElement>(".spike").forEach((r) =>
@@ -876,12 +913,13 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
   else if (sp.earlier && k === "x") {
     state.spikes.splice(spikeSel, 1);
     spikeSel = Math.max(0, Math.min(spikeSel, state.spikes.length - 1));
-    saving = saving.then(() => backend.decide([sp.id], "pending")).catch((e) => toast(`Not saved: ${(e as Error).message}`));
+    saving = saving.then(() => backend.decide([sp.id], "pending")).catch(notSaved);
     toast("Earlier spike dropped");
     bar();
     if (!state.spikes.length) return closeSpikes();
   } else if (ev.key === "Enter") return jumpTo(sp.id);
   else if (k === "p") {
+    if (!sp.key) return toast(`This spike is not saved yet, so an agent could not report back. Run mrgn ${state.file} again to reconnect`, 6000);
     const how = await backend.dispatch(sp);
     toast(
       how === "sent"
@@ -914,7 +952,11 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
 async function refresh(): Promise<void> {
   try {
     const fresh = await backend.load();
-    state.spikes = fresh.spikes ?? [];
+    state.spikes = reconcileSpikes(fresh.spikes ?? []);
+    if (offline) {
+      offline = false;
+      bar();
+    }
     for (const f of fresh.statements) {
       const s = byId.get(f.id);
       if (!s || (s.findings?.at ?? "") === (f.findings?.at ?? "")) continue;
@@ -925,7 +967,11 @@ async function refresh(): Promise<void> {
     if (spikesEl.classList.contains("on") && !spikesEl.classList.contains("elsewhere")) paintSpikes();
     bar();
   } catch {
-    /* offline for a moment: try again on the next tick */
+    // The server stopped or lost this review. Keep what is on the page, say so, try again on the next tick.
+    if (!offline) {
+      offline = true;
+      bar();
+    }
   }
 }
 
@@ -1002,7 +1048,7 @@ async function boot(): Promise<void> {
   document.addEventListener("keydown", (e) => void onKey(e));
   // While spikes are open, check for findings from agents every few seconds.
   setInterval(() => {
-    if (!state.finished && !editing && state.spikes.some((x) => x.status !== "answered")) void refresh();
+    if (!state.finished && !editing && (offline || state.spikes.some((x) => x.status !== "answered"))) void refresh();
   }, 4000);
   docEl.addEventListener("click", (e) => {
     const t = (e.target as HTMLElement).closest(".st") as HTMLElement | null;
