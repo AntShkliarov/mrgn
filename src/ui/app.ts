@@ -47,6 +47,23 @@ interface State {
   statements: St[];
   spikes: Spike[];
   elsewhere?: { file: string; total: number; answered: number }[];
+  /** A plan reviewed in rounds (the plan hooks): what changed since the last round. */
+  round?: Round;
+}
+interface RoundItem {
+  verdict: "declined" | "amended" | "spike";
+  text: string;
+  amendment?: string;
+  reason?: string;
+  status: "honoured" | "ignored" | "changed";
+  now?: string;
+}
+interface Round {
+  n: number;
+  changed: string[];
+  kept: string[];
+  feedback: RoundItem[];
+  lastComment?: string;
 }
 /** What the page showed before a change; the server refuses the change if another tab changed it first. */
 interface Expected {
@@ -92,6 +109,7 @@ const toastEl = $("toast");
 const helpEl = $("help");
 const narrEl = $("narr");
 const outlineEl = $("outline");
+const roundEl = $("round");
 
 let state: State;
 let byId = new Map<string, St>();
@@ -309,6 +327,15 @@ function rowHtml(s: St): string {
 
 const tableAlign = new Map<string, string[]>();
 
+/** In a later round of a plan: kept statements recede, new and rewritten ones are marked. */
+function roundCls(id: string): string {
+  const r = state.round;
+  if (!r || r.n < 2) return "";
+  if (r.changed.includes(id)) return " fresh";
+  if (r.feedback.some((f) => f.status === "ignored" && f.now === id)) return " again";
+  return r.kept.includes(id) && byId.get(id)?.verdict === "approved" ? " kept" : "";
+}
+
 function stmtHtml(s: St): string {
   if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
@@ -331,7 +358,7 @@ function tableHtml(parts: Piece[]): string {
     if (p.kind !== "stmt") continue;
     const s = byId.get(p.id)!;
     tableAlign.set(s.id, cells(headerLine).map((_, i) => align[i] ?? "left"));
-    rows.push(`<tr class="st ${s.verdict}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${rowHtml(s)}</tr>`);
+    rows.push(`<tr class="st ${s.verdict}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${rowHtml(s)}</tr>`);
   }
   return `<table class="md"><thead class="ctx"><tr>${th.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
@@ -350,7 +377,7 @@ function render(): void {
       html.push(`<span class="ctx">${contextText(t)}</span>`);
     } else {
       const s = byId.get(p.id)!;
-      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${stmtHtml(s)}</span>`);
+      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${VERDICT_WORD[s.verdict]}">${stmtHtml(s)}</span>`);
     }
   }
   docEl.innerHTML = html.join("");
@@ -381,13 +408,17 @@ function paintGutter(): void {
   const current = order[cur];
   for (const id of order) {
     const s = byId.get(id)!;
-    const mark = GUTTER[s.verdict] + (s.comment ? "✎" : "");
+    // In a later round of a plan, until decided: + new or rewritten, ! your feedback the agent did not act on.
+    const rc = s.verdict === "pending" ? roundCls(id) : "";
+    const fresh = rc === " fresh";
+    const again = rc === " again";
+    const mark = GUTTER[s.verdict] + (s.comment ? "✎" : "") + (fresh ? "+" : "") + (again ? "!" : "");
     if (!mark && id !== current) continue;
     const r = el(id)?.getClientRects()[0];
     if (!r) continue;
     const top = Math.round(r.top - box.top);
     const line = lines.get(top) ?? { top, h: r.height, marks: [] };
-    if (mark) line.marks.push(`<span class="${s.verdict}">${esc(GUTTER[s.verdict])}</span>${s.comment ? '<span class="nt">✎</span>' : ""}`);
+    if (mark) line.marks.push(`<span class="${s.verdict}">${esc(GUTTER[s.verdict])}</span>${s.comment ? '<span class="nt">✎</span>' : ""}${fresh ? '<span class="fresh">+</span>' : ""}${again ? '<span class="again">!</span>' : ""}`);
     if (id === current) line.caret = true;
     lines.set(top, line);
   }
@@ -411,7 +442,7 @@ function rerender(id: string): void {
   const e = el(id);
   if (!e) return;
   e.setAttribute("aria-description", VERDICT_WORD[s.verdict]);
-  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
+  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(id)}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
   gutter();
   if (s.block === "row") return void (e.innerHTML = rowHtml(s));
   e.innerHTML = stmtHtml(s);
@@ -484,6 +515,7 @@ function bar(): void {
     s.spike ? `<span class="spkc">${count(s.spike, "spike")}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
     queue ? `<span>doc ${queue.position} of ${queue.total}</span>` : "",
+    state.round && state.round.n > 1 ? `<span class="rnd">round ${state.round.n}${state.round.changed.length ? ` · ${state.round.changed.length} new or changed` : ""}</span>` : "",
   ];
   const right = offline
     ? `<span class="warn">Not connected${outbox.length ? ` · ${count(outbox.length, "change")} waiting to save` : ", trying again"}</span>`
@@ -913,6 +945,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
   }
   if (narrEl.classList.contains("on")) return narrKey(ev);
   if (outlineEl.classList.contains("on")) return outlineKey(ev);
+  if (roundEl.classList.contains("on")) return roundKey(ev);
   if (spikesEl.classList.contains("on")) return spikesKey(ev);
   const s = byId.get(order[cur]);
   const k = keyOf(ev);
@@ -957,6 +990,9 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     case "]":
       ev.preventDefault();
       return jumpSection(k === "]" ? 1 : -1);
+    case "w":
+      ev.preventDefault();
+      return openRound();
     case "a":
       if (many) {
         apply(sel, "approved");
@@ -1204,8 +1240,9 @@ async function showDone(how: "sent" | "saved"): Promise<void> {
   $("doneTitle").textContent = `${state.file} is reviewed`;
   $("doneTally").innerHTML = tallyHtml();
   $("doneStrip").innerHTML = order.map((id) => byId.get(id)!.verdict).map((v) => `<span class="${v}">${MARK[v]}</span>`).join("");
-  const who =
-    backend.mode === "mcp"
+  const who = state.round
+    ? "Sent back to the agent that wrote the plan."
+    : backend.mode === "mcp"
       ? how === "sent"
         ? "Sent to the agent in this chat."
         : "The agent reads it with mrgn_result."
@@ -1585,6 +1622,73 @@ function jumpSection(d: number): void {
   focusCur();
 }
 
+// ---------- plan rounds ----------
+
+let roundSel = 0;
+
+const ROUND_STATUS: Record<RoundItem["status"], [string, string]> = {
+  honoured: ["✓", "done"],
+  ignored: ["✗", "still in the plan"],
+  changed: ["~", "rewritten, check the new text"],
+};
+
+/** W: last round's feedback and what the agent did with each piece. */
+function openRound(): void {
+  const r = state.round;
+  if (!r || r.n < 2) return toast(r ? "This is the first round of the plan; W shows what changed from round 2 on" : "W is for plans reviewed in rounds, through the plan hook");
+  const list = $("roundList");
+  $("roundTitle").textContent = `Round ${r.n}: what became of your feedback from round ${r.n - 1}`;
+  const verb = { declined: "declined", amended: "amended", spike: "spike" } as const;
+  const rows = r.feedback.map((f, i) => {
+    const [mark, word] = f.verdict === "spike" && f.status === "changed" ? ["~", "rewritten, check the new text"] : ROUND_STATUS[f.status];
+    const change = f.verdict === "amended" ? ` <span class="v-amended">→ ${esc(clip(f.amendment ?? ""))}</span>` : "";
+    const why = f.reason ? ` <span class="muted">· ${esc(clip(f.reason, 100))}</span>` : "";
+    return `<div class="row ${f.status}${f.now ? "" : " gone"}" data-i="${i}" role="option" aria-label="${esc(`${verb[f.verdict]}: ${clip(f.text)}: ${word}`)}"><span class="m" aria-hidden="true">${mark}</span><span class="t"><span class="v-${f.verdict}">${verb[f.verdict]}</span> ${esc(clip(f.text))}${change}${why}<span class="st-${f.status}">${word}</span></span></div>`;
+  });
+  const lead = `${count(r.changed.length, "statement")} new or rewritten, ${r.kept.length} kept from round ${r.n - 1} and still approved.`;
+  list.innerHTML = `<p class="muted">${lead}</p>${rows.length ? rows.join("") : `<p class="muted">You approved everything you decided in round ${r.n - 1}.</p>`}${r.lastComment ? `<p class="muted">Your comment in round ${r.n - 1}: “${esc(clip(r.lastComment, 240))}”</p>` : ""}`;
+  roundSel = 0;
+  paintRound();
+  roundEl.classList.add("on");
+  list.querySelectorAll<HTMLElement>(".row").forEach((x) =>
+    x.addEventListener("click", () => {
+      if (!COARSE.matches) return jumpRound(Number(x.dataset.i));
+      roundSel = Number(x.dataset.i);
+      paintRound();
+    }),
+  );
+}
+
+function paintRound(): void {
+  $("roundList").querySelectorAll<HTMLElement>(".row").forEach((x, i) => {
+    x.classList.toggle("sel", i === roundSel);
+    x.setAttribute("aria-selected", String(i === roundSel));
+    if (i === roundSel) x.scrollIntoView({ block: "nearest" });
+  });
+}
+
+/** To the statement that carries the feedback now; feedback that is simply done has none. */
+function jumpRound(i: number): void {
+  const f = state.round?.feedback[i];
+  if (f && !f.now) return toast("Gone from the plan: nothing to look at");
+  roundEl.classList.remove("on");
+  if (!f?.now || !order.includes(f.now)) return focusCur();
+  clearSelection();
+  cur = order.indexOf(f.now);
+  focusCur();
+}
+
+function roundKey(ev: KeyboardEvent): void {
+  ev.preventDefault();
+  const k = keyOf(ev);
+  const n = state.round?.feedback.length ?? 0;
+  if (ev.key === "Escape" || k === "w") roundEl.classList.remove("on");
+  else if (ev.key === "ArrowDown" || k === "j") roundSel = Math.min(Math.max(0, n - 1), roundSel + 1);
+  else if (ev.key === "ArrowUp" || k === "k") roundSel = Math.max(0, roundSel - 1);
+  else if (ev.key === "Enter") return jumpRound(roundSel);
+  paintRound();
+}
+
 // ---------- dialogs ----------
 
 /**
@@ -1648,6 +1752,11 @@ async function boot(): Promise<void> {
   new ResizeObserver(gutter).observe(docEl);
   void document.fonts?.ready.then(gutter);
   if (resume >= 0) reorient("Back at");
+  if (state.round && state.round.n > 1) {
+    $("helpRound").hidden = false;
+    // A new round opens on what became of the last one: the reason to look again.
+    if (resume < 0 && state.round.feedback.length) openRound();
+  }
   document.addEventListener("keydown", (e) => void onKey(e));
   // Another tab on this review says it saved something: show it now rather than at the next check.
   try {
@@ -1694,6 +1803,7 @@ async function boot(): Promise<void> {
     if (t.closest(".spkc")) void openSpikes();
     else if (t.closest(".nv")) openNarratives();
     else if (t.closest(".hp")) openOutline();
+    else if (t.closest(".rnd")) openRound();
   });
   // The thumb bar on touch screens presses the same keys a keyboard would.
   $("touch").addEventListener("click", (e) => {

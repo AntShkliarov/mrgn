@@ -179,6 +179,29 @@ mrgn finalize launch-plan.md --out launch-plan.clean.md
 
 Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
 
+## Plan review in Claude Code and Cursor
+
+Your coding agent writes a plan before it touches the code. The hook opens that plan in mrgn, and the agent waits for your verdicts.
+
+```sh
+mrgn hook install claude     # Claude Code: adds a hook to ~/.claude/settings.json
+mrgn hook install cursor     # Cursor: adds a hook to ~/.cursor/hooks.json
+```
+
+Add `--project` to write the project's own settings instead (`.claude/settings.json`, `.cursor/hooks.json`), and restart the agent. `mrgn hook uninstall <agent>` takes the hook out again.
+
+- **Approve every statement** and the agent goes ahead with the plan.
+- **Decline, amend or spike anything** and the plan goes back to the agent with your verdicts: what to remove, the text to use instead, the questions to answer, and your overall comment first.
+- **Leave the review unfinished** and the agent asks you the usual way once the hook's one-day limit runs out. If the same plan comes back, you pick up where you left off.
+
+When the agent sends the revised plan, it opens as round 2. Statements it kept word for word stay approved and fade back. New and rewritten ones carry a `+` in the margin. The review opens on what became of your last feedback: done, still in the plan, or rewritten some other way. A decline the agent ignored is marked `!` and waits for your verdict again, and if you decline it twice, the agent hears that it was asked before. <kbd>W</kbd> brings the list back.
+
+<p align="center">
+  <img src="docs/media/plan-round2.gif" alt="Round 2 of a plan review: the list of last round's feedback, then a decline the agent ignored, declined again" width="880">
+</p>
+
+In Claude Code the hook answers the `ExitPlanMode` permission request; `mrgn hook claude --then acceptEdits` also switches to accept-edits mode after you approve. In Cursor it answers the `preToolUse` call for the plan tool. Each agent session keeps its plan in `~/.mrgn/plans/`, with the ledger beside it.
+
 ## The review queue
 
 Collect documents now, review them later in one sitting. You and your agents share the same queue.
@@ -311,7 +334,6 @@ npm test
 ## Roadmap
 
 - An optional pass that splits compound sentences into single claims.
-- A Claude Code hook that opens mrgn automatically when a plan is written.
 
 ## License
 

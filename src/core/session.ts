@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homeDir } from "./queue.js";
 import { APP_VERSION } from "../name.js";
+import type { PlanRound } from "./plan.js";
 import { segment, type Segmented, type Statement, type Piece } from "./segment.js";
 import { renderCritic, rejectAll, hasCriticMarkup, acceptAll } from "./critic.js";
 import {
@@ -79,6 +80,8 @@ export interface UiState {
   pieces: Piece[];
   statements: UiStatement[];
   summary: Summary;
+  /** A plan under review in rounds: what changed since the last round and what became of its feedback. */
+  round?: PlanRound;
 }
 
 export interface AgentResult {
@@ -156,6 +159,8 @@ export class ReviewSession {
   private createdAt?: string;
   finished = false;
   cursor?: string;
+  /** Set for a plan reviewed in rounds (see plan.ts). */
+  round?: PlanRound;
   private waiters: (() => void)[] = [];
   private listeners: ((s: ReviewSession) => void)[] = [];
   private finishListeners: ((s: ReviewSession) => void)[] = [];
@@ -461,6 +466,7 @@ export class ReviewSession {
       summary: this.summary(),
       spikes: spikesOf(this.ledger(), this.path).map((sp) => ({ ...sp, brief: brief(sp) })),
       elsewhere: spikesElsewhere(this.path),
+      ...(this.round ? { round: this.round } : {}),
     };
   }
 
