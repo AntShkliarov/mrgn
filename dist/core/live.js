@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homeDir } from "./queue.js";
+import { APP_NAME, APP_VERSION } from "../name.js";
 import { readResult } from "./session.js";
 function liveFile(path) {
     const dir = join(homeDir(), "live");
@@ -12,7 +13,7 @@ const mine = new Set();
 let exitHook = false;
 export function registerLive(entry) {
     const f = liveFile(entry.path);
-    const rec = { ...entry, path: resolve(entry.path), pid: process.pid, startedAt: new Date().toISOString() };
+    const rec = { ...entry, path: resolve(entry.path), version: APP_VERSION, pid: process.pid, startedAt: new Date().toISOString() };
     const tmp = `${f}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n");
     renameSync(tmp, f);
@@ -81,6 +82,15 @@ export function findLive(path) {
         return undefined;
     }
     return rec;
+}
+/**
+ * A warning when the process serving this review runs a different mrgn than this one: it keeps
+ * the code it started with, so fixes from an upgrade do not reach that review until it restarts.
+ */
+export function versionWarning(rec) {
+    if (rec.version === APP_VERSION)
+        return undefined;
+    return `The review is served by process ${rec.pid}, which runs ${APP_NAME} ${rec.version ?? "older than 0.3.6"}; this is ${APP_NAME} ${APP_VERSION}. Until that process restarts, the review runs its older code. Finish or stop it, then open the file again.`;
 }
 /** Is the review behind this record still being served? Clears the record if not. */
 export async function reachable(rec) {

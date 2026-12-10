@@ -6,11 +6,14 @@ import { spawn } from "node:child_process";
 import { VERDICTS } from "./core/ledger.js";
 import { registerLive, unregisterLive } from "./core/live.js";
 const here = dirname(fileURLToPath(import.meta.url));
-let uiCache;
-/** The single-file review UI, built by `npm run build:ui`. */
+/**
+ * The single-file review UI, built by `npm run build:ui`. Read when the process starts, so a
+ * long-running server keeps serving the page that matches its own code even after an upgrade
+ * replaces the files on disk.
+ */
+const uiPage = readFileSync(join(here, "ui.html"), "utf8");
 export function uiHtml() {
-    uiCache ??= readFileSync(join(here, "ui.html"), "utf8");
-    return uiCache;
+    return uiPage;
 }
 function body(req) {
     return new Promise((res, rej) => {
@@ -50,6 +53,13 @@ export class ReviewHttp {
     constructor(host = "127.0.0.1", wantedPort = 0) {
         this.host = host;
         this.wantedPort = wantedPort;
+    }
+    /** Stop serving a session, for example one replaced by a fresh review of the same file. Its tab then says it lost the server. */
+    remove(s) {
+        if (!this.sessions.delete(s.id))
+            return;
+        this.queueIds.delete(s.id);
+        unregisterLive(s.path, s.id);
     }
     /** Serve a session. Call after start(): the review is recorded as live so other agents can join it. */
     add(s, fromQueue = false) {

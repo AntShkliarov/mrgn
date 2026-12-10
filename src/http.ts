@@ -10,11 +10,14 @@ import { registerLive, unregisterLive } from "./core/live.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-let uiCache: string | undefined;
-/** The single-file review UI, built by `npm run build:ui`. */
+/**
+ * The single-file review UI, built by `npm run build:ui`. Read when the process starts, so a
+ * long-running server keeps serving the page that matches its own code even after an upgrade
+ * replaces the files on disk.
+ */
+const uiPage = readFileSync(join(here, "ui.html"), "utf8");
 export function uiHtml(): string {
-  uiCache ??= readFileSync(join(here, "ui.html"), "utf8");
-  return uiCache;
+  return uiPage;
 }
 
 
@@ -53,6 +56,13 @@ export class ReviewHttp {
   private queueIds = new Set<string>();
 
   constructor(private host = "127.0.0.1", private wantedPort = 0) {}
+
+  /** Stop serving a session, for example one replaced by a fresh review of the same file. Its tab then says it lost the server. */
+  remove(s: ReviewSession): void {
+    if (!this.sessions.delete(s.id)) return;
+    this.queueIds.delete(s.id);
+    unregisterLive(s.path, s.id);
+  }
 
   /** Serve a session. Call after start(): the review is recorded as live so other agents can join it. */
   add(s: ReviewSession, fromQueue = false): void {

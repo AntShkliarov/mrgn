@@ -8,7 +8,7 @@ import { segment } from "./core/segment.js";
 import { readFileSync } from "node:fs";
 import { ReviewHttp, openBrowser, uiHtml } from "./http.js";
 import { enqueue, readQueue, pendingCount } from "./core/queue.js";
-import { findLive, reachable, waitForResult } from "./core/live.js";
+import { findLive, reachable, waitForResult, versionWarning } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 
 const UI_URI = `ui://${APP_NAME}/review.html`;
@@ -103,8 +103,10 @@ export async function runMcp(): Promise<void> {
           remote.set(rec.sessionId, rec.api);
           const st = await call(rec.sessionId, "state");
           if (open_browser) openBrowser(rec.url);
+          const warn = versionWarning(rec);
           return text(
             `Joined the review of ${abs} already open in another process: ${st.summary.total} statements, ${st.summary.pending} pending.\n` +
+              (warn ? `Warning, tell the person: ${warn}\n` : "") +
               `Browser URL: ${rec.url}\n` +
               (narratives ? "Narratives were not applied: the review was opened without them. " : "") +
               `Next: call ${APP_NAME}_result with wait_seconds to collect the verdicts.`,
@@ -113,6 +115,12 @@ export async function runMcp(): Promise<void> {
         }
       }
       if (!s || s.finished || fresh) {
+        // A fresh start replaces this file's review: stop serving the old one, so its tab cannot
+        // keep saving to the same ledger. Its page then says it lost the server.
+        if (s) {
+          http.remove(s);
+          byId.delete(s.id);
+        }
         s = ReviewSession.open(abs, { narratives, fresh });
         byPath.set(abs, s);
         byId.set(s.id, s);

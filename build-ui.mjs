@@ -1,6 +1,8 @@
 import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
+const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+
 const out = await build({
   entryPoints: ["src/ui/app.ts"],
   bundle: true,
@@ -9,6 +11,7 @@ const out = await build({
   minify: true,
   write: false,
   legalComments: "none",
+  define: { __MRGN_VERSION__: JSON.stringify(version) },
 });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 const html = readFileSync("src/ui/template.html", "utf8").replace("<script>/*APP*/</script>", () => `<script>${js}</script>`);

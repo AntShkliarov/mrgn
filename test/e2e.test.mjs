@@ -260,3 +260,44 @@ test("attach over MCP: mrgn_open joins a CLI review; inline decisions and the re
     await client.close();
   }
 });
+
+test("MCP: opening a file fresh stops serving its old review, so the old tab cannot keep saving", async () => {
+  const home = tmp();
+  const f = join(home, "doc.md");
+  writeFileSync(f, "One claim. Two claims.\n");
+  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp"], env: { ...process.env, MRGN_HOME: home } });
+  const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
+  await client.connect(transport);
+  try {
+    const first = await client.callTool({ name: "mrgn_open", arguments: { path: f, open_browser: false } });
+    const oldApi = first.structuredContent.url.replace("/s/", "/api/s/");
+    assert.equal((await fetch(oldApi + "/state")).status, 200);
+    const again = await client.callTool({ name: "mrgn_open", arguments: { path: f, fresh: true, open_browser: false } });
+    assert.notEqual(again.structuredContent.sessionId, first.structuredContent.sessionId);
+    assert.equal((await fetch(oldApi + "/state")).status, 404);
+    const st = await (await fetch(again.structuredContent.url.replace("/s/", "/api/s/") + "/state")).json();
+    assert.equal(st.version, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+  } finally {
+    await client.close();
+  }
+});
+
+test("joining a review served by an older mrgn warns that it runs older code", async () => {
+  const home = tmp();
+  const f = join(home, "doc.md");
+  writeFileSync(f, "One claim.\n");
+  const first = run([f, "--no-open"], { MRGN_HOME: home });
+  await first.url;
+  // Make the live record look like one written by an older server.
+  const { readdirSync } = await import("node:fs");
+  const dir = join(home, "live");
+  const rec = join(dir, readdirSync(dir)[0]);
+  const j = JSON.parse(readFileSync(rec, "utf8"));
+  delete j.version;
+  writeFileSync(rec, JSON.stringify(j));
+  const second = run([f, "--no-open", "--timeout", "1"], { MRGN_HOME: home });
+  const r = await second.done;
+  assert.match(r.err, /warning: The review is served by process \d+, which runs mrgn older than 0\.3\.6/);
+  await fetch((await first.url).replace("/s/", "/api/s/") + "/finish", { method: "POST", body: "{}" });
+  await first.done;
+});
