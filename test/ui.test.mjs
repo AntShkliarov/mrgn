@@ -439,3 +439,44 @@ test("keyboard focus shows as a caret in the margin beside the current statement
     p.kill();
   }
 });
+
+test("O lists the headings with their verdicts; Enter and [ ] move by section", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\nIntro claim.\n\n## Goals\n\nGoal one. Goal two.\n\n### Non-goals\n\nNo rewrite.\n\n## Risks\n\nRisk one.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    const cur = () => pg.textContent(".st.cur");
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("a"); // Goal one approved; the cursor moves to Goal two
+    await pg.keyboard.press("o");
+    await pg.waitForSelector("#outline.on");
+    const rows = await pg.locator("#outlineList .row .t").allTextContents();
+    assert.deepEqual(rows.map((r) => r.replace("you are here", "")), ["Plan", "Goals", "Non-goals", "Risks"]);
+    assert.match(await text(pg, "#outlineList .row.here"), /Goals/);
+    assert.equal(await text(pg, "#outlineList .row.here .s"), "=.");
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("Enter");
+    assert.equal(await pg.locator("#outline.on").count(), 0);
+    assert.equal(await cur(), "Risk one.");
+    await pg.keyboard.press("[");
+    assert.equal(await cur(), "No rewrite.");
+    await pg.keyboard.press("[");
+    assert.equal(await cur(), "Goal one.");
+    await pg.keyboard.press("]");
+    await pg.keyboard.press("]");
+    assert.equal(await cur(), "Risk one.");
+    await pg.keyboard.press("o");
+    await pg.keyboard.press("Escape");
+    assert.equal(await pg.locator("#outline.on").count(), 0);
+    assert.equal(await cur(), "Risk one.", "Esc changes nothing");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
