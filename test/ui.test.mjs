@@ -304,7 +304,7 @@ test("the margin marks decided statements, the bar says where you are, and a reo
     await pg.keyboard.press("d");
     await pg.keyboard.press("Enter");
     await pg.waitForTimeout(200);
-    assert.equal(await text(pg, "#gutter"), "=-");
+    assert.equal(await pg.evaluate(() => [...document.querySelectorAll("#gutter span:not(.caret)")].map((x) => x.textContent).join("")), "=-");
     assert.match(await text(pg, "#bar .l"), /doc\.md›?\s*Team/);
     await pg.waitForTimeout(1200); // the position is saved about once a second
     const again = await b.newPage();
@@ -410,6 +410,30 @@ test("on touch, the spike count opens the spikes list, and its buttons decide wi
     await pg.waitForTimeout(200);
     assert.equal(await pg.locator(".st.approved").count(), 1);
     assert.equal(await pg.locator("#spikes.on").count(), 0, "the list closes when its last spike is decided");
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
+
+test("keyboard focus shows as a caret in the margin beside the current statement", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("k");
+    await pg.waitForTimeout(100);
+    const caret = pg.locator("#gutter .caret");
+    assert.equal(await caret.isVisible(), true);
+    const [c, s] = await Promise.all([caret.boundingBox(), pg.locator(".st.cur").boundingBox()]);
+    assert.ok(Math.abs(c.y + c.height / 2 - (s.y + s.height / 2)) < 12, "on the current statement's line");
+    assert.ok(c.x < s.x, "in the margin, left of the text");
   } finally {
     await b.close();
     p.kill();

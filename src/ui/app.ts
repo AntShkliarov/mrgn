@@ -376,16 +376,18 @@ function gutter(): void {
 
 function paintGutter(): void {
   const box = docEl.getBoundingClientRect();
-  const lines = new Map<number, { top: number; h: number; marks: string[] }>();
+  const lines = new Map<number, { top: number; h: number; marks: string[]; caret?: boolean }>();
+  const current = order[cur];
   for (const id of order) {
     const s = byId.get(id)!;
     const mark = GUTTER[s.verdict] + (s.comment ? "✎" : "");
-    if (!mark) continue;
+    if (!mark && id !== current) continue;
     const r = el(id)?.getClientRects()[0];
     if (!r) continue;
     const top = Math.round(r.top - box.top);
     const line = lines.get(top) ?? { top, h: r.height, marks: [] };
-    line.marks.push(`<span class="${s.verdict}">${esc(GUTTER[s.verdict])}</span>${s.comment ? '<span class="nt">✎</span>' : ""}`);
+    if (mark) line.marks.push(`<span class="${s.verdict}">${esc(GUTTER[s.verdict])}</span>${s.comment ? '<span class="nt">✎</span>' : ""}`);
+    if (id === current) line.caret = true;
     lines.set(top, line);
   }
   let g = docEl.querySelector<HTMLElement>("#gutter");
@@ -395,7 +397,8 @@ function paintGutter(): void {
     g.setAttribute("aria-hidden", "true");
     docEl.appendChild(g);
   }
-  g.innerHTML = [...lines.values()].map((l) => `<div style="top:${l.top}px;height:${l.h}px">${l.marks.join("")}</div>`).join("");
+  // The focus caret sits nearest the text, after the marks; CSS shows it only under keyboard focus.
+  g.innerHTML = [...lines.values()].map((l) => `<div style="top:${l.top}px;height:${l.h}px">${l.marks.join("")}${l.caret ? '<span class="caret">›</span>' : ""}</div>`).join("");
 }
 
 function el(id: string): HTMLElement | null {
