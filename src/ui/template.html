@@ -123,14 +123,14 @@ body.focus .st.sel, body.focus .st.scope { --k: 100%; }
   .edithint .keyhint { display: none; }
   .edithint .acts { display: flex; gap: 8px; margin-left: auto; }
   .overlay .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
-  #overallHint, #spikeHint, #narr .keyline { display: none; }
+  #overallHint, #spikeHint, #narr .keyline, #outline .keyline { display: none; }
   .overlay .acts.wrap { display: grid; grid-template-columns: repeat(3, 1fr); }
-  #narr .acts.wrap { grid-template-columns: 1fr 1fr; }
+  #narr .acts.wrap, #outline .acts.wrap { grid-template-columns: 1fr 1fr; }
   #narrList .row { min-height: 44px; flex-direction: column; justify-content: center; gap: 0; padding: 8px 10px; line-height: 1.5; }
   .overlay .acts button { padding: 0 8px; white-space: nowrap; }
   /* The spike count and the narrative name open their lists: the bar's only tappable words. */
   #bar .l, #bar .m { line-height: 28px; }
-  #bar .spkc, #bar .nv { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+  #bar .spkc, #bar .nv, #bar .hp { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
   input.reason, textarea.edit { font-size: 1rem; } /* iOS zooms into anything smaller */
 }
 textarea.edit, input.reason {
@@ -186,6 +186,26 @@ input.reason { font-style: italic; font-size: .9375rem; color: var(--soft); }
 #overallSummary .warn { color: var(--warn); font-weight: 600; }
 .overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
 .overlay .row.sel { background: var(--sel); }
+/* Outline: headings indented by level, each with the marks of its own statements (the same marks as the end of the review). */
+#outline .box { max-width: 72ch; }
+#outlineList { max-height: calc(100vh - 220px); overflow-y: auto; }
+#outlineList .row { align-items: baseline; }
+#outlineList .t { color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+#outlineList .d0 { margin-top: .5em; }
+#outlineList .d0:first-child { margin-top: 0; }
+#outlineList .d0 .t { font-weight: 600; }
+#outlineList .d1 .t { padding-left: 2ch; }
+#outlineList .d2 .t { padding-left: 4ch; color: var(--soft); }
+#outlineList .d3 .t, #outlineList .d4 .t { padding-left: 6ch; color: var(--soft); }
+#outlineList .done .t { color: var(--soft); font-weight: 400; }
+#outlineList .here .t { color: var(--ink); font-weight: 600; }
+#outlineList .you { color: var(--accent); font-size: .78rem; font-weight: 400; margin-left: .8em; white-space: nowrap; }
+#outlineList .s { flex: none; max-width: 40%; text-align: right; letter-spacing: .2em; font-size: .8125rem; color: var(--faint); word-break: break-all; line-height: 1.5; padding-top: .2em; }
+#outlineList .s .approved { color: var(--soft); }
+#outlineList .s .declined { color: var(--ink); font-weight: 600; }
+#outlineList .s .amended { color: var(--accent); }
+#outlineList .s .spike { color: var(--spike); }
+#outlineList .s .more { letter-spacing: 0; margin-left: .4em; color: var(--soft); }
 #toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: .8125rem; color: var(--soft); background: var(--bg); padding: 4px 10px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; text-align: center; }
 #toast.on { opacity: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -276,6 +296,11 @@ body.done #bar, body.done #toast { display: none; }
   <div><kbd>G</kbd>narratives</div>
   </section>
   <section>
+  <h3>Headings</h3>
+  <div><kbd>O</kbd><span>outline <span class="muted">every heading with its verdicts; Enter goes to its first pending</span></span></div>
+  <div><kbd>[ ]</kbd>previous, next section</div>
+  </section>
+  <section>
   <h3>View and finish</h3>
   <div><kbd>F</kbd>focus on or off</div>
   <div><kbd>⇧Enter</kbd><span>finish <span class="muted">check the tally, then ⌘/Ctrl+Enter</span></span></div>
@@ -297,6 +322,9 @@ body.done #bar, body.done #toast { display: none; }
 <div class="overlay" id="narr" role="dialog" aria-modal="true" aria-labelledby="narrTitle"><div class="box" tabindex="-1"><h2 id="narrTitle">Narratives</h2><div id="narrList"></div>
   <p class="muted keyline">↑ ↓ to choose, Enter to jump, Esc to close</p>
   <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-narr="D">Decline all</button><button type="button" data-narr="A">Approve all</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
+<div class="overlay" id="outline" role="dialog" aria-modal="true" aria-labelledby="outlineTitle"><div class="box" tabindex="-1"><h2 id="outlineTitle">Outline</h2><div id="outlineList" role="listbox" aria-labelledby="outlineTitle"></div>
+  <p class="muted keyline">↑ ↓ choose · Enter go to its first pending · Esc close</p>
+  <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
 <script>/*APP*/</script>
 </body>
 </html>

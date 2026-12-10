@@ -91,6 +91,7 @@ const barEl = $("bar");
 const toastEl = $("toast");
 const helpEl = $("help");
 const narrEl = $("narr");
+const outlineEl = $("outline");
 
 let state: State;
 let byId = new Map<string, St>();
@@ -896,6 +897,8 @@ function keyOf(ev: KeyboardEvent): string {
   const m = /^Key([A-Z])$/.exec(ev.code);
   if (m) return ev.shiftKey ? m[1] : m[1].toLowerCase();
   if (ev.code === "Slash" && ev.shiftKey) return "?";
+  if (ev.code === "BracketLeft" && !ev.shiftKey) return "[";
+  if (ev.code === "BracketRight" && !ev.shiftKey) return "]";
   return ev.key;
 }
 
@@ -909,6 +912,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
     if (ev.key === "Escape" || keyOf(ev) === "?") return void ev.preventDefault();
   }
   if (narrEl.classList.contains("on")) return narrKey(ev);
+  if (outlineEl.classList.contains("on")) return outlineKey(ev);
   if (spikesEl.classList.contains("on")) return spikesKey(ev);
   const s = byId.get(order[cur]);
   const k = keyOf(ev);
@@ -946,6 +950,13 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
       return;
     case "g":
       return openNarratives();
+    case "o":
+      ev.preventDefault();
+      return openOutline();
+    case "[":
+    case "]":
+      ev.preventDefault();
+      return jumpSection(k === "]" ? 1 : -1);
     case "a":
       if (many) {
         apply(sel, "approved");
@@ -1458,6 +1469,122 @@ function narrKey(ev: KeyboardEvent): void {
   paintNarr();
 }
 
+// ---------- outline ----------
+
+/** One heading of the document, with the statements directly under it and everything nested below it. */
+interface Sec {
+  key: string;
+  title: string;
+  depth: number;
+  direct: St[];
+  all: St[];
+}
+
+const MARKS = 24; // a section longer than this shows its first marks, then a count
+
+/** The headings in document order, built from the statements' heading paths. */
+function sections(): Sec[] {
+  const out: Sec[] = [];
+  const byKey = new Map<string, Sec>();
+  for (const id of order) {
+    const st = byId.get(id)!;
+    const hp = st.headingPath;
+    for (let d = 0; d <= hp.length; d++) {
+      if (d === 0 && hp.length) continue; // statements before the first heading get a row of their own
+      const key = hp.slice(0, d).join("\u0000");
+      let sec = byKey.get(key);
+      if (!sec) {
+        sec = { key, title: d ? hp[d - 1] : "Before the first heading", depth: Math.max(0, d - 1), direct: [], all: [] };
+        byKey.set(key, sec);
+        out.push(sec);
+      }
+      sec.all.push(st);
+      if (d === hp.length) sec.direct.push(st);
+    }
+  }
+  return out;
+}
+
+function secOf(st: St | undefined, secs: Sec[]): number {
+  if (!st) return -1;
+  const key = st.headingPath.join("\u0000");
+  return secs.findIndex((x) => x.key === key);
+}
+
+let outlineSel = 0;
+let outlineSecs: Sec[] = [];
+
+function openOutline(): void {
+  outlineSecs = sections();
+  if (!outlineSecs.length) return toast("This document has no headings");
+  if (outlineSecs.length === 1 && !outlineSecs[0].title) return toast("This document has no headings");
+  const here = secOf(byId.get(order[cur]), outlineSecs);
+  const list = $("outlineList");
+  list.innerHTML = outlineSecs
+    .map((x, i) => {
+      const marks = x.direct.slice(0, MARKS).map((st) => `<span class="${st.verdict}">${MARK[st.verdict]}</span>`).join("");
+      const more = x.direct.length > MARKS ? `<span class="more">+${x.direct.length - MARKS}</span>` : "";
+      const left = x.all.filter((st) => st.verdict === "pending").length;
+      const done = x.all.length > 0 && left === 0;
+      const label = `${x.title}, ${done ? "all decided" : `${left} pending`}${i === here ? ", you are here" : ""}`;
+      return `<div class="row d${Math.min(x.depth, 4)}${i === here ? " here" : ""}${done ? " done" : ""}" data-i="${i}" role="option" aria-label="${esc(label)}"><span class="t">${esc(x.title)}${i === here ? `<span class="you">you are here</span>` : ""}</span><span class="s" aria-hidden="true">${marks}${more}</span></div>`;
+    })
+    .join("");
+  outlineSel = Math.max(0, here);
+  paintOutline();
+  outlineEl.classList.add("on");
+  list.querySelectorAll<HTMLElement>(".row").forEach((r) =>
+    r.addEventListener("click", () => {
+      if (!COARSE.matches) return jumpOutline(Number(r.dataset.i));
+      outlineSel = Number(r.dataset.i);
+      paintOutline();
+    }),
+  );
+}
+
+function paintOutline(): void {
+  $("outlineList").querySelectorAll<HTMLElement>(".row").forEach((r, i) => {
+    r.classList.toggle("sel", i === outlineSel);
+    r.setAttribute("aria-selected", String(i === outlineSel));
+    if (i === outlineSel) r.scrollIntoView({ block: "nearest" });
+  });
+}
+
+/** Into a section: its first pending statement, or its first statement when all are decided. */
+function jumpOutline(i: number): void {
+  outlineEl.classList.remove("on");
+  const sec = outlineSecs[i];
+  if (!sec) return focusCur();
+  clearSelection();
+  const target = sec.all.find((st) => st.verdict === "pending") ?? sec.all[0];
+  cur = order.indexOf(target.id);
+  focusCur();
+}
+
+function outlineKey(ev: KeyboardEvent): void {
+  ev.preventDefault();
+  const k = keyOf(ev);
+  if (ev.key === "Escape" || k === "o") outlineEl.classList.remove("on");
+  else if (ev.key === "ArrowDown" || k === "j") outlineSel = Math.min(outlineSecs.length - 1, outlineSel + 1);
+  else if (ev.key === "ArrowUp" || k === "k") outlineSel = Math.max(0, outlineSel - 1);
+  else if (ev.key === "Enter") return jumpOutline(outlineSel);
+  paintOutline();
+}
+
+/** [ and ]: to the first statement of the previous or next heading that has statements of its own. */
+function jumpSection(d: number): void {
+  const secs = sections().filter((x) => x.direct.length);
+  const st = byId.get(order[cur]);
+  let i = secOf(st, secs);
+  // [ inside a section goes to its own start first, as in an editor.
+  if (d < 0 && i >= 0 && secs[i].direct[0] !== st) i++;
+  const next = secs[i + d];
+  if (!next) return toast(d > 0 ? "This is the last section" : "This is the first section");
+  clearSelection();
+  cur = order.indexOf(next.direct[0].id);
+  focusCur();
+}
+
 // ---------- dialogs ----------
 
 /**
@@ -1566,6 +1693,7 @@ async function boot(): Promise<void> {
     const t = e.target as HTMLElement;
     if (t.closest(".spkc")) void openSpikes();
     else if (t.closest(".nv")) openNarratives();
+    else if (t.closest(".hp")) openOutline();
   });
   // The thumb bar on touch screens presses the same keys a keyboard would.
   $("touch").addEventListener("click", (e) => {

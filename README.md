@@ -67,6 +67,9 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | **Narratives** | |
 | <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see [Narratives](#narratives)). Its statements are highlighted first; Enter acts on all of them, <kbd>Esc</kbd> changes nothing |
 | <kbd>G</kbd> | Narratives overview |
+| **Headings** | |
+| <kbd>O</kbd> | Outline: every heading with the verdicts of its statements. Enter goes to the section's first pending statement, <kbd>Esc</kbd> closes |
+| <kbd>[</kbd> <kbd>]</kbd> | Previous, next section |
 | **View and finish** | |
 | <kbd>F</kbd> | Focus dimming on or off |
 | <kbd>Shift</kbd>+<kbd>Enter</kbd> | Finish: shows the tally and every change, then <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> finishes |
@@ -74,7 +77,7 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 
 You can also click any statement to jump to it. <kbd>Esc</kbd> always cancels and never commits anything.
 
-The left margin marks every decided statement: `=` approved, `-` declined, `~` amended, `?` spike, `✎` a comment. The bar at the bottom shows where you are, how far you are, and the one thing that matters now, such as changes waiting for a server that stopped answering. On a phone or tablet, a thumb bar at the bottom carries Approve, Decline, Amend, Undo, Note, Spike and Finish.
+The left margin marks every decided statement: `=` approved, `-` declined, `~` amended, `?` spike, `✎` a comment. The bar at the bottom shows where you are, how far you are, and the one thing that matters now, such as changes waiting for a server that stopped answering. On a phone or tablet, a thumb bar at the bottom carries Approve, Decline, Amend, Undo, Note, Spike and Finish. Tap the heading in the bar to open the outline.
 
 ### Editing
 
