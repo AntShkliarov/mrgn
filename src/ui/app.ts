@@ -32,7 +32,11 @@ interface St {
   findings?: Findings;
 }
 type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
+declare const __MRGN_VERSION__: string;
+
 interface State {
+  /** Missing from servers older than 0.3.6. */
+  version?: string;
   cursor?: string;
   comment?: string;
   sessionId: string;
@@ -75,6 +79,8 @@ let finishArmed = false;
 let queue: { position: number; total: number } | undefined;
 /** Set when the review server stops answering: changes made since then are not saved. */
 let offline = false;
+/** Set when the server answers but refuses a change; cleared by the next save that works. */
+let saveError: string | undefined;
 const undo: { ids: string[]; prev: Pick<St, "verdict" | "amendment" | "reason">[]; cur: number }[] = [];
 
 // ---------- backends ----------
@@ -101,7 +107,7 @@ function httpBackend(api: string): Backend {
 }
 
 function mcpBackend(): Promise<Backend> {
-  const app = new App({ name: "mrgn", version: "0.3.0" }, {});
+  const app = new App({ name: "mrgn", version: __MRGN_VERSION__ }, {});
   let sessionId = "";
   let toolPrefix = "mrgn";
   return new Promise((resolveBackend) => {
@@ -354,7 +360,13 @@ function bar(): void {
     s.declined ? `<span>${s.declined} declined</span>` : "",
     s.amended ? `<span class="acc">${s.amended} amended</span>` : "",
     notes() ? `<span>✎ ${notes()}</span>` : "",
-    offline ? `<span class="warn">Not connected: changes are not saved</span>` : "",
+    offline
+      ? `<span class="warn">Not connected: changes are not saved</span>`
+      : saveError
+        ? `<span class="warn">Not saved: ${esc(saveError)}</span>`
+        : state.version !== __MRGN_VERSION__
+          ? `<span class="warn">Server runs mrgn ${esc(state.version ?? "older than 0.3.6")}, page ${__MRGN_VERSION__}: restart the review</span>`
+          : "",
     s.spike ? `<span class="spkc">? ${s.spike} spike${s.spike > 1 ? "s" : ""}${state.spikes.some((x) => x.status === "answered") ? ", findings in" : ""}</span>` : "",
     queue ? `<span>queue ${queue.position} of ${queue.total}</span>` : "",
     st?.narrative ? `<span>${esc(st.narrative)}</span>` : "",
@@ -393,15 +405,31 @@ function apply(ids: string[], verdict: Verdict, amendment?: string, reason?: str
   finishArmed = false;
   if (verdict !== "spike") state.spikes = state.spikes.filter((x) => !ids.includes(x.id));
   bar();
-  saving = saving.then(() => backend.decide(ids, verdict, amendment, reason)).catch(notSaved);
+  save(() => backend.decide(ids, verdict, amendment, reason));
   // A new or changed spike gets its key and brief from the server.
   if (verdict === "spike") saving = saving.then(refresh);
 }
 
 function notSaved(e: unknown): void {
-  offline = true;
+  const msg = (e as Error).message;
+  // fetch throws a TypeError when nothing answers; anything else is the server refusing the change.
+  if (e instanceof TypeError) offline = true;
+  else saveError = msg;
   bar();
-  toast(`Not saved: ${(e as Error).message}`, 4000);
+  toast(`Not saved: ${msg}`, 4000);
+}
+
+/** Send a change; a refusal or a lost server shows in the bar until a save goes through. */
+function save(op: () => Promise<void>): void {
+  saving = saving
+    .then(op)
+    .then(() => {
+      if (saveError) {
+        saveError = undefined;
+        bar();
+      }
+    })
+    .catch(notSaved);
 }
 
 function pick(s: St) {
@@ -715,7 +743,7 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
         s.comment = text || undefined;
         rerender(s.id);
         bar();
-        saving = saving.then(() => backend.comment(s.id, text)).catch(notSaved);
+        save(() => backend.comment(s.id, text));
       }
       return focusCur();
     }
@@ -795,7 +823,7 @@ function overallComment(finishing: boolean): Promise<void> {
       state.comment = text || undefined;
       close();
       if (finishing) void doFinish(text);
-      else saving = saving.then(() => backend.comment(undefined, text)).catch(notSaved);
+      else save(() => backend.comment(undefined, text));
     };
   });
 }
@@ -913,7 +941,7 @@ async function spikesKey(ev: KeyboardEvent): Promise<void> {
   else if (sp.earlier && k === "x") {
     state.spikes.splice(spikeSel, 1);
     spikeSel = Math.max(0, Math.min(spikeSel, state.spikes.length - 1));
-    saving = saving.then(() => backend.decide([sp.id], "pending")).catch(notSaved);
+    save(() => backend.decide([sp.id], "pending"));
     toast("Earlier spike dropped");
     bar();
     if (!state.spikes.length) return closeSpikes();

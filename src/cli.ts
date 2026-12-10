@@ -7,7 +7,7 @@ import { segment } from "./core/segment.js";
 import { ReviewHttp, openBrowser } from "./http.js";
 import { enqueue, dequeue, clearQueue, readQueue, setItem, nextQueued, pendingCount, queueFile } from "./core/queue.js";
 import type { AgentResult } from "./core/session.js";
-import { findLive, reachable, waitForResult, type LiveReview } from "./core/live.js";
+import { findLive, reachable, waitForResult, versionWarning, type LiveReview } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 
 const HELP = `${APP_NAME} ${APP_VERSION}: review a Markdown document statement by statement.
@@ -77,6 +77,8 @@ function summaryLine(r: AgentResult): string {
 /** Wait on a review that another process has open, instead of starting a second one. */
 async function joinLive(rec: LiveReview, args: string[]): Promise<number> {
   process.stderr.write(`${APP_NAME}: ${rec.path} is already open for review (process ${rec.pid}); joining it\n${APP_NAME}: ${rec.url}\n`);
+  const warn = versionWarning(rec);
+  if (warn) process.stderr.write(`${APP_NAME}: warning: ${warn}\n`);
   if (!args.includes("--no-open")) openBrowser(rec.url);
   const timeout = Number(arg(args, "--timeout") ?? 0);
   const r = await Promise.race([waitForResult(rec.path, timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quitSignal().then(() => readResult(rec.path))]);

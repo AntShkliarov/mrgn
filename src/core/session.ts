@@ -4,6 +4,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homeDir } from "./queue.js";
+import { APP_VERSION } from "../name.js";
 import { segment, type Segmented, type Statement, type Piece } from "./segment.js";
 import { renderCritic, rejectAll, hasCriticMarkup, acceptAll } from "./critic.js";
 import {
@@ -45,6 +46,8 @@ export interface UiStatement {
 }
 
 export interface UiState {
+  /** The mrgn version serving this review; the page checks it against its own. */
+  version: string;
   sessionId: string;
   file: string;
   path: string;
@@ -396,6 +399,7 @@ export class ReviewSession {
   uiState(): UiState {
     this.syncExternal();
     return {
+      version: APP_VERSION,
       sessionId: this.id,
       file: basename(this.path),
       path: this.path,

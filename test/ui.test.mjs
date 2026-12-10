@@ -77,3 +77,35 @@ test("Shift+S lists every spike the counter counts, on a new document and after 
     p.kill();
   }
 });
+
+test("a server that refuses spikes (an older mrgn) shows why in the bar, and Shift+S still lists the spike", { skip: !chromium && "Playwright not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mrgn-"));
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const { p, url } = start(f, join(dir, "home"));
+  const b = await chromium.launch();
+  try {
+    const pg = await b.newPage();
+    // Answer like mrgn 0.2.1, which knew no spikes and sent no version.
+    await pg.route("**/decide", (r) => r.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "verdict must be one of pending, approved, declined, amended" }) }));
+    await pg.route("**/state", async (r) => {
+      const res = await r.fetch();
+      const j = await res.json();
+      delete j.version;
+      delete j.spikes;
+      await r.fulfill({ response: res, json: j });
+    });
+    await pg.goto(await url);
+    await pg.waitForSelector(".st");
+    assert.match(await text(pg, "#bar"), /Server runs mrgn older than 0\.3\.6/);
+    await spike(pg, "why one");
+    await pg.waitForTimeout(300);
+    assert.match(await text(pg, "#bar"), /Not saved: verdict must be one of pending, approved, declined, amended/);
+    await pg.keyboard.press("Shift+S");
+    await pg.waitForSelector("#spikes.on");
+    assert.match(await text(pg, "#spikeList"), /why one .*not saved yet/);
+  } finally {
+    await b.close();
+    p.kill();
+  }
+});
