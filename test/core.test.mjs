@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { segment } from "../dist/core/segment.js";
 import { renderCritic, rejectAll, acceptAll } from "../dist/core/critic.js";
-import { ReviewSession, readResult, finalizeFile } from "../dist/core/session.js";
+import { ReviewSession, readResult, finalizeFile, ConflictError } from "../dist/core/session.js";
 
 const example = new URL("../examples/strategy.md", import.meta.url).pathname;
 process.env.MRGN_HOME = mkdtempSync(join(tmpdir(), "mrgn-home-"));
@@ -287,4 +287,25 @@ test("a spike whose statement changed stays as an earlier-revision spike", () =>
   assert.equal(s2.uiState().spikes.length, 0, "X drops it");
   s2.saveLedger();
   assert.equal(ReviewSession.open(f).uiState().spikes.length, 0, "a dropped spike stays dropped");
+});
+
+test("session: a change based on an older version of a statement is refused; a retried save passes", () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# Plan\n\n- First claim.\n- Second claim.\n");
+  const s = ReviewSession.open(f, { narratives: {} });
+  const [a, b] = s.statements.map((x) => x.id);
+  // Tab one approves; tab two, still showing it pending, declines it.
+  s.decide([a], "approved", undefined, undefined, [{ verdict: "pending" }]);
+  assert.throws(() => s.decide([a], "declined", undefined, "no", [{ verdict: "pending" }]), ConflictError);
+  assert.equal(s.verdictOf(a), "approved", "the earlier change stands");
+  // The same save sent twice (its first answer got lost) is not a conflict.
+  s.decide([b], "amended", "Second claim, reworded.", " why ", [{ verdict: "pending" }]);
+  s.decide([b], "amended", "Second claim, reworded.", "why", [{ verdict: "pending" }]);
+  // Without an expectation (older pages, agents) the change goes through as before.
+  s.decide([a], "declined");
+  assert.equal(s.verdictOf(a), "declined");
+  s.comment(a, "note one", "");
+  assert.throws(() => s.comment(a, "note two", ""), ConflictError);
+  s.comment(a, "note two", "note one");
 });

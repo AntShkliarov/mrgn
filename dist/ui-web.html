@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>mrgn</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iI0Y3RjdGNCIvPgogIDxyZWN0IHg9IjAuNSIgeT0iMC41IiB3aWR0aD0iNjMiIGhlaWdodD0iNjMiIHJ4PSIxMy41IiBmaWxsPSJub25lIiBzdHJva2U9IiMxRDFEMUIiIHN0cm9rZS1vcGFjaXR5PSIuMDgiLz4KICA8IS0tIHRoZSBtYXJnaW4gLS0+CiAgPHJlY3QgeD0iMTciIHk9IjEyIiB3aWR0aD0iMi41IiBoZWlnaHQ9IjQwIiByeD0iMS4yNSIgZmlsbD0iIzFGOEVDOSIvPgogIDwhLS0gZGltbWVkIGxpbmVzIG9mIHRleHQsIG9uZSBpbiBmb2N1cyAtLT4KICA8cmVjdCB4PSIyNSIgeT0iMTYiIHdpZHRoPSIyNCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIgZmlsbC1vcGFjaXR5PSIuMTYiLz4KICA8cmVjdCB4PSIyNSIgeT0iMjUiIHdpZHRoPSIyOCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIvPgogIDxyZWN0IHg9IjI1IiB5PSIzNCIgd2lkdGg9IjIwIiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDxyZWN0IHg9IjI1IiB5PSI0MyIgd2lkdGg9IjE2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDwhLS0gdGhlIHZlcmRpY3QgbWFyayBpbiB0aGUgbWFyZ2luIC0tPgogIDxjaXJjbGUgY3g9IjExIiBjeT0iMjciIHI9IjIuNiIgZmlsbD0iIzFGOEVDOSIvPgo8L3N2Zz4K">
+<style>
+:root {
+  /* Every text colour holds 4.5:1 on the page (accent 4.9, spike 5.0, warn 5.4, soft 4.7). */
+  --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1673a6;
+  --decline: #8f8f89; --sel: rgba(31,142,201,.08); --spike: #94600f; --warn: #b8382c;
+  --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Mono S", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --dim: .26;
+}
+:root[data-theme="dark"] {
+  --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
+  --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a; --warn: #ef7266;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
+    --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a; --warn: #ef7266;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+body { font: 1.0625rem/1.75 var(--font); -webkit-font-smoothing: antialiased; }
+#scroll { height: 100%; overflow-y: auto; outline: none; }
+#doc {
+  position: relative; max-width: 68ch; margin: 0 auto; padding: 42vh 28px 50vh;
+  white-space: pre-wrap; word-wrap: break-word; tab-size: 4;
+}
+/* Dimming mixes each colour toward the background (no opacity, so text stays crisp). */
+.ctx, .st { --k: 100%; transition: color .25s; }
+/* Context (headings, list marks, table headers) reads in the soft ink, never the faint one: it is how you find your place. */
+.ctx { --k: 85%; color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); }
+.ctx .h { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); font-weight: 600; }
+.st { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); cursor: pointer; }
+.st.approved { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); }
+.st.declined:not(tr), .st.amended .old, tr.st .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
+.st.declined .c, .st .old { text-decoration: line-through; text-decoration-thickness: 1px; }
+.st.amended .new { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); }
+.st .mk { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+table.md { border-collapse: collapse; white-space: normal; font-size: .9375rem; line-height: 1.55; margin: 6px 0 0 -10px; }
+table.md th, table.md td { text-align: left; vertical-align: top; padding: 5px 18px 5px 10px; }
+table.md thead th { font-weight: 600; color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+/* The margin: a mark beside the first line of every decided statement. It does not dim with focus. */
+#gutter { position: absolute; top: 0; left: 0; width: 28px; pointer-events: none; }
+#gutter > div { position: absolute; right: 8px; display: flex; align-items: center; gap: 1px; font-size: .8125rem; line-height: 1; color: var(--soft); white-space: nowrap; }
+#gutter .amended { color: var(--accent); }
+#gutter .spike { color: var(--spike); font-weight: 600; }
+#gutter .nt { color: var(--accent); font-size: .6875rem; }
+tr.st.declined { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
+tr.st.cur { background: var(--sel); }
+tr.st.amended { text-decoration: none; }
+.st.code { display: inline-block; width: 100%; font-size: .9375rem; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
+.st.code.cur { background: var(--sel); }
+.st .note { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); font-style: italic; text-decoration: none; }
+.st .note .t { display: none; }
+.st.cur .note .t { display: inline; }
+tr.st.cur .note { display: block; font-size: .8125rem; }
+.st .spk { color: color-mix(in srgb, var(--spike) var(--k), var(--bg)); font-weight: 600; }
+.st .spk .t { display: none; font-weight: 400; font-style: italic; }
+.st.cur .spk .t { display: inline; }
+.st.spike .c { text-decoration: underline dotted color-mix(in srgb, var(--spike) var(--k), var(--bg)); text-underline-offset: 4px; }
+.st .found { display: none; }
+.st.cur .found { display: block; white-space: pre-wrap; margin: 8px 0 4px; padding: 8px 12px; border-left: 2px solid var(--spike); background: var(--sel); font-size: .9375rem; line-height: 1.6; color: var(--ink); }
+.st .found .muted { color: var(--soft); font-weight: 400; }
+#bar .spkc { color: var(--spike); }
+#bar .warn, #spikeList .warn { color: var(--warn); font-weight: 600; }
+#spikeList .spike { padding: 10px 12px; border-radius: 4px; cursor: pointer; margin-bottom: 4px; }
+#spikeList .spike.sel { background: var(--sel); }
+#spikeList .q { color: var(--spike); }
+#spikeList .txt { color: var(--ink); }
+#spikeList .found { white-space: pre-wrap; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--spike); color: var(--ink); }
+#spikeList .spike.earlier .txt { color: var(--soft); text-decoration: line-through; text-decoration-color: var(--decline); }
+#spikeList .old { font-style: italic; }
+#spikeList .st-answered { color: var(--spike); font-weight: 600; }
+.st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
+.st.cur .why { display: inline; }
+tr.st.cur .why { display: block; font-size: .8125rem; }
+.st.cur { --k: 100%; }
+.st.sel, .st.scope { --k: 100%; background: var(--sel); border-radius: 3px; box-shadow: 0 0 0 3px var(--sel); }
+.st.sel.pending, .st.scope.pending { color: var(--ink); }
+.st.cur.pending, .st.cur.spike { color: var(--ink); }
+/* Focus dims everything but the current statement, down to a floor that stays readable (about 2.4:1 and up; headings 3.5:1). */
+body.focus .ctx { --k: 55%; }
+body.focus .st:not(.cur) { --k: 62%; }
+body.focus .st.approved:not(.cur) { --k: 52%; }
+/* A decision you made should stay legible as one: declines and amendments dim less. */
+body.focus .st.declined:not(.cur), body.focus .st.amended:not(.cur) { --k: 82%; }
+body.focus .st.narr:not(.cur) { --k: 80%; }
+body.focus .st.sel, body.focus .st.scope { --k: 100%; }
+.edithint { font-size: .75rem; color: var(--soft); margin: -2px 0 6px 8px; white-space: normal; }
+.edithint:has(.keyhint:empty) { margin: 0; }
+.edithint .acts, .overlay .acts, #touch { display: none; }
+/* Touch screens: no keyboard, so the keys become buttons within thumb reach. */
+#touch button, .edithint .acts button, .overlay .acts button {
+  font: inherit; font-size: .9375rem; color: var(--ink); background: var(--sel); border: 0; border-radius: 6px; min-height: 44px; padding: 0 14px; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+#touch button:active, .edithint .acts button:active, .overlay .acts button:active { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+#touch .primary, .edithint .acts .ok, .overlay .acts .ok { background: var(--ink); color: var(--bg); font-weight: 600; }
+@media (pointer: coarse) {
+  :root { --touch-h: calc(120px + env(safe-area-inset-bottom)); }
+  #touch {
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 40px 52px; gap: 8px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid color-mix(in srgb, var(--faint) 60%, var(--bg));
+  }
+  #touch .sm { min-height: 40px; font-size: .8125rem; color: var(--soft); background: transparent; }
+  #touch .v { grid-row: 2; }
+  #touch .primary { grid-column: span 2; }
+  body #bar { bottom: var(--touch-h); padding-bottom: 6px; }
+  #bar .r:has(.keys) { display: none; }
+  #doc { padding-bottom: calc(50vh + var(--touch-h)); }
+  body.done #touch, body:has(.overlay.on) #touch { display: none; }
+  .edithint { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+  .edithint .keyhint { display: none; }
+  .edithint .acts { display: flex; gap: 8px; margin-left: auto; }
+  .overlay .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  #overallHint, #spikeHint, #narr .keyline { display: none; }
+  .overlay .acts.wrap { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #narr .acts.wrap { grid-template-columns: 1fr 1fr; }
+  #narrList .row { min-height: 44px; flex-direction: column; justify-content: center; gap: 0; padding: 8px 10px; line-height: 1.5; }
+  .overlay .acts button { padding: 0 8px; white-space: nowrap; }
+  /* The spike count and the narrative name open their lists: the bar's only tappable words. */
+  #bar .l, #bar .m { line-height: 28px; }
+  #bar .spkc, #bar .nv { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+  input.reason, textarea.edit { font-size: 1rem; } /* iOS zooms into anything smaller */
+}
+textarea.edit, input.reason {
+  font: inherit; color: var(--ink); background: var(--sel); border: 0; outline: none;
+  width: 100%; display: block; padding: 4px 8px; margin: 6px 0; border-radius: 3px; resize: none;
+}
+input.reason { font-style: italic; font-size: .9375rem; color: var(--soft); }
+#bar {
+  position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 20px 12px;
+  font-size: .7812rem; color: var(--soft); background: linear-gradient(transparent, var(--bg) 40%); pointer-events: none;
+}
+/* Three fixed zones: where (left), how far (middle), what now (right). */
+#bar .in { max-width: 1160px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 2.4em; }
+#bar .l, #bar .m, #bar .r { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bar .r { text-align: right; }
+#bar .l > span + span::before { content: "›"; margin: 0 .6em; color: var(--faint); }
+#bar .l .nv::before { content: "·"; }
+#bar .m > span + span { margin-left: 1.4em; }
+#bar .hp { color: var(--ink); }
+/* Narrow: two lines. Where you are on top; progress and the one thing that matters below it. */
+@media (max-width: 760px) {
+  #bar .in { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 1.2em; }
+  #bar .l { grid-column: 1 / -1; }
+  #bar .r { min-width: 0; }
+  #bar .r:has(.warn) { grid-column: 1 / -1; text-align: left; }
+  #bar .r:has(.keys) { display: none; }
+}
+#bar b { color: var(--ink); font-weight: 600; }
+#bar .acc { color: var(--accent); }
+.overlay {
+  position: fixed; inset: 0; z-index: 10; background: var(--bg); display: none;
+  align-items: center; justify-content: center; padding: 24px; overflow: auto;
+}
+.overlay.on { display: flex; }
+.overlay .box { max-width: 60ch; width: 100%; font-size: .9375rem; line-height: 1.9; }
+.overlay .box { max-height: 100%; overflow-y: auto; }
+#help .box { max-width: 96ch; line-height: 1.6; columns: 2 44ch; column-gap: 4ch; }
+#help h2 { column-span: all; }
+.overlay h2 { font-size: .9375rem; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
+.overlay kbd { color: var(--accent); font-family: inherit; }
+#help .box > div, #help section > div { display: grid; grid-template-columns: 6.5em 1fr; }
+#help section { break-inside: avoid; }
+#help h3 { font-size: .75rem; font-weight: 600; color: var(--soft); margin: 12px 0 2px; }
+.overlay .muted { color: var(--soft); }
+/* Finish screen: the tally, then one line per change or note, the way the agent will read them. */
+#overallSummary .tally { margin: -.4em 0 .8em; color: var(--soft); }
+#overallSummary .fins { font-size: .8438rem; line-height: 1.6; margin-bottom: 1.4em; }
+#overallSummary .fin { display: grid; grid-template-columns: 6.5em 1fr; gap: 0 1em; padding: 3px 0; }
+#overallSummary .v-declined { color: var(--ink); font-weight: 600; }
+#overallSummary .v-amended { color: var(--accent); }
+#overallSummary .v-spike { color: var(--spike); }
+#overallSummary .v-note { color: var(--soft); font-style: italic; }
+#overallSummary .warn { color: var(--warn); font-weight: 600; }
+.overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
+.overlay .row.sel { background: var(--sel); }
+#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: .8125rem; color: var(--soft); background: var(--bg); padding: 4px 10px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; text-align: center; }
+#toast.on { opacity: 1; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.st:focus, .overlay .box:focus { outline: none; } /* the current statement is already marked; the ring comes with polish */
+/* The end of a review: a receipt in the document's own type, then what comes next. */
+#done { position: fixed; inset: 0; z-index: 5; background: var(--bg); display: none; overflow-y: auto; padding: 22vh 24px 48px; opacity: 0; transition: opacity .6s cubic-bezier(.16, 1, .3, 1); }
+#done.on { display: block; }
+#done.in { opacity: 1; }
+#done .col { max-width: 60ch; margin: 0 auto; font-size: .9375rem; line-height: 1.9; }
+#done h1 { font-size: .9375rem; font-weight: 600; margin: 0; color: var(--ink); }
+#done .tally { margin: 0; color: var(--soft); }
+#done .strip { margin: 1.4em 0 1.8em; line-height: 1.5; letter-spacing: .18em; word-break: break-all; color: var(--soft); }
+#done .strip .approved { color: var(--ink); }
+#done .strip .amended { color: var(--accent); }
+#done .strip .spike { color: var(--spike); }
+#done .strip .pending { color: var(--faint); }
+#done .where { margin-bottom: .9em; }
+#done .where .p { color: var(--ink); overflow-wrap: anywhere; }
+#done .muted, #done #doneComment { color: var(--soft); }
+#done #doneNext { margin-top: 2.2em; }
+#done kbd { color: var(--accent); font-family: inherit; }
+#done .v-declined { color: var(--ink); font-weight: 600; }
+#done .v-amended { color: var(--accent); }
+#done .v-spike { color: var(--spike); }
+#done .warn { color: var(--warn); font-weight: 600; }
+body.done #bar, body.done #toast { display: none; }
+/* Reduced motion: state still changes, instantly. Dimming, toasts and the end page stop fading. */
+@media (prefers-reduced-motion: reduce) { #done, .ctx, .st, #toast { transition: none; } }
+#empty { display: none; text-align: center; color: var(--soft); padding-top: 40vh; }
+</style>
+<!--BOOT-->
+</head>
+<body class="focus">
+<main id="scroll" tabindex="0" aria-label="Review"><div id="doc" role="document" aria-roledescription="review stream"></div><div id="empty">Loading…</div></main>
+<div id="bar"></div>
+<div id="touch" role="toolbar" aria-label="Verdicts">
+  <button type="button" data-key="u" class="sm">Undo</button>
+  <button type="button" data-key="c" class="sm">Note</button>
+  <button type="button" data-key="s" class="sm">Spike</button>
+  <button type="button" data-key="Enter" data-shift="1" class="sm">Finish</button>
+  <button type="button" data-key="d" class="v">Decline</button>
+  <button type="button" data-key="e" class="v">Amend</button>
+  <button type="button" data-key="a" class="v primary">Approve</button>
+</div>
+<div id="done" aria-live="polite"><div class="col">
+  <h1 id="doneTitle"></h1>
+  <p id="doneTally" class="tally"></p>
+  <p id="doneStrip" class="strip" aria-hidden="true"></p>
+  <div id="doneWhere"></div>
+  <p id="doneComment"></p>
+  <p id="doneNext"></p>
+</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="sr" class="sr" aria-live="polite"></div>
+<div class="overlay" id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="box" tabindex="-1">
+  <h2 id="helpTitle">Keys</h2>
+  <section>
+  <h3>Move and select</h3>
+  <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
+  <div><kbd>N</kbd>next pending</div>
+  <div><kbd>⇧↑ ⇧↓</kbd><span>select several <span class="muted">(or ⇧J ⇧K, ⇧click); then A D E S X act on all</span></span></div>
+  </section>
+  <section>
+  <h3>Verdicts</h3>
+  <div><kbd>A</kbd>approve</div>
+  <div><kbd>D</kbd><span>decline <span class="muted">a reason if you like, Enter declines, Esc cancels</span></span></div>
+  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves (in code ⌘/Ctrl+Enter); Esc cancels</span></span></div>
+  <div><kbd>X</kbd>back to pending</div>
+  <div><kbd>U</kbd>undo</div>
+  </section>
+  <section>
+  <h3>Reasons and comments</h3>
+  <div><kbd>R</kbd>add or edit the reason</div>
+  <div><kbd>C</kbd><span>comment <span class="muted">a note to pivot on after the review</span></span></div>
+  <div><kbd>⇧C</kbd>overall comment on the document</div>
+  </section>
+  <section>
+  <h3>Spikes</h3>
+  <div><kbd>S</kbd><span>spike <span class="muted">needs research before you can decide</span></span></div>
+  <div><kbd>⇧S</kbd><span>spikes <span class="muted">hand research to an agent, read findings, decide</span></span></div>
+  </section>
+  <section>
+  <h3>Narratives</h3>
+  <div><kbd>⇧A ⇧D</kbd><span>approve or decline the whole narrative <span class="muted">shows which first; Enter acts, Esc cancels</span></span></div>
+  <div><kbd>G</kbd>narratives</div>
+  </section>
+  <section>
+  <h3>View and finish</h3>
+  <div><kbd>F</kbd>focus on or off</div>
+  <div><kbd>⇧Enter</kbd><span>finish <span class="muted">check the tally, then ⌘/Ctrl+Enter</span></span></div>
+  <div><kbd>?</kbd>this help</div>
+  </section>
+</div></div>
+<div class="overlay" id="overall" role="dialog" aria-modal="true" aria-labelledby="overallTitle"><div class="box" tabindex="-1">
+  <h2 id="overallTitle">Overall comment</h2>
+  <div id="overallSummary"></div>
+  <p class="muted" id="overallLead">What should happen next with this document? Optional; the agent reads it first.</p>
+  <textarea id="overallText" class="edit" rows="5" aria-labelledby="overallLead" aria-describedby="overallHint"></textarea>
+  <p class="muted" id="overallHint"></p>
+  <div class="acts"><button type="button" id="overallBack"></button><button type="button" id="overallOk" class="ok"></button></div></div></div>
+<div class="overlay" id="spikes" role="dialog" aria-modal="true" aria-labelledby="spikesTitle"><div class="box" tabindex="-1">
+  <h2 id="spikesTitle">Spikes</h2>
+  <div id="spikeList"></div>
+  <p class="muted" id="spikeHint">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p>
+  <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-key="Enter">Go to it</button><button type="button" data-key="p" id="spikePBtn">Copy brief</button><button type="button" data-key="x">Drop</button><button type="button" data-key="d">Decline</button><button type="button" data-key="a" class="ok">Approve</button></div></div></div>
+<div class="overlay" id="narr" role="dialog" aria-modal="true" aria-labelledby="narrTitle"><div class="box" tabindex="-1"><h2 id="narrTitle">Narratives</h2><div id="narrList"></div>
+  <p class="muted keyline">↑ ↓ to choose, Enter to jump, Esc to close</p>
+  <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-narr="D">Decline all</button><button type="button" data-narr="A">Approve all</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
+<script>"use strict";(()=>{var nt=Object.defineProperty;var st=(e,t,n)=>()=>{if(n)throw n[0];try{return e&&(t=e(e=0)),t}catch(s){throw n=[s],s}};var it=(e,t)=>{for(var n in t)nt(e,n,{get:t[n],enumerable:!0})};var Te={};it(Te,{App:()=>fe});var fe,Me=st(()=>{fe=class{constructor(){throw new Error("MCP SDK not in the web build")}}});var H=class extends Error{constructor(n,s){super(n);this.kind=s}kind},Ne="the review server is not answering",at="Changed in another tab or window",u=e=>document.getElementById(e),C=u("doc"),rt=u("scroll"),Ie=u("bar"),Q=u("toast"),he=u("help"),oe=u("narr"),d,v=new Map,f=[],h=0,S=null,$,x=!1,q,T=!1,ne,se=new Set,ve=0,ie,$e=[];function ot(e){let t=async(s,a)=>{let i;try{i=await fetch(e+s,a===void 0?void 0:{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(a)})}catch{throw new H(Ne,"offline")}let r=await i.json().catch(()=>({}));if(!i.ok)throw new H(r.error??i.statusText,i.status===409?"conflict":"refused");return r},n=(s,a)=>t(s,a);return{mode:"http",load:()=>t("/state"),decide:async(s,a,i,r,o)=>{await n("/decide",{ids:s,verdict:a,amendment:i,reason:r,expect:o})},finish:async(s,a)=>(await n("/finish",{comment:a}),"saved"),comment:async(s,a,i)=>{await n("/comment",{id:s,text:a,expect:i})},dispatch:async s=>await Oe(s.brief)?"copied":"failed",cursor:async s=>{await n("/cursor",{id:s})}}}async function ct(){let{App:e}=await Promise.resolve().then(()=>(Me(),Te)),t=new e({name:"mrgn",version:"0.4.0"},{}),n="",s="mrgn";return new Promise(a=>{let i=async(o,c,l)=>{let m;try{m=await t.callServerTool({name:`${s}_${o}`,arguments:{session_id:n,...c}})}catch{throw new H(Ne,"offline")}if(m.isError){let y=String(m.content?.[0]?.text??l);throw new H(y,y.includes(at)?"conflict":"refused")}return m},r=()=>({mode:"mcp",load:async()=>{let o=await i("ui_state",{},"Review not found");if(!o.structuredContent)throw new H("Review not found","refused");return o.structuredContent},decide:async(o,c,l,m,y)=>{await i("ui_decide",{ids:o,verdict:c,amendment:l,reason:m,expect:y},"Could not save")},cursor:async o=>{await i("ui_cursor",{id:o},"Could not save the position")},comment:async(o,c,l)=>{await i("ui_comment",{id:o,text:c,expect:l},"Could not save the comment")},dispatch:async o=>{try{if(!(await t.sendMessage({role:"user",content:[{type:"text",text:`Please research this spike, ideally with a sub-agent, and attach the findings with ${s}_spike_findings.
+
+${o.brief}`}]}))?.isError)return"sent"}catch{}return await Oe(o.brief)?"copied":"failed"},finish:async(o,c)=>{await i("ui_finish",{comment:c},"Could not finish");let l=de();try{if(!(await t.sendMessage({role:"user",content:[{type:"text",text:`I finished reviewing ${o.path}: ${l.approved} approved, ${l.declined} declined, ${l.amended} amended, ${l.pending} pending.${c.trim()?` My overall comment: ${c.trim()}`:""} Get the verdicts and my notes with ${s}_result and apply them.`}]}))?.isError)return"sent"}catch{}return"saved"}});t.ontoolresult=o=>{let c=o.structuredContent;c?.sessionId&&(n=c.sessionId,a(r()))},t.onhostcontextchanged=o=>Ce(o?.theme),t.connect().then(()=>{Ce(t.getHostContext()?.theme);let o=t.getHostContext()?.toolInfo?.tool?.name;o&&o.endsWith("_open")&&(s=o.slice(0,-5))})})}async function Oe(e){try{return await navigator.clipboard.writeText(e),!0}catch{let t=document.createElement("textarea");t.value=e,document.body.appendChild(t),t.select();let n=document.execCommand("copy");return t.remove(),_(),n}}function Ce(e){(e==="dark"||e==="light")&&(document.documentElement.dataset.theme=e)}function p(e){return e.replace(/[&<>"]/g,t=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[t])}function N(e){return p(e).replace(/(`+)([^`]+?)\1/g,'<span class="mk">$1</span>$2<span class="mk">$1</span>').replace(/(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\1/g,'<span class="mk">$1</span><b>$2</b><span class="mk">$1</span>').replace(/(^|[^*_])([*_])(?=\S)([^*_\n]+?)(?<=\S)\2/g,'$1<span class="mk">$2</span><i>$3</i><span class="mk">$2</span>').replace(/(!?\[)([^\]]*)(\]\()([^)]*)(\))/g,'<span class="mk">$1</span>$2<span class="mk">$3$4$5</span>')}function dt(e){return p(e).replace(/^(#{1,6} .*)$/gm,'<span class="h">$1</span>')}function F(e){let t=e.trim();t.startsWith("|")&&(t=t.slice(1)),t.endsWith("|")&&!t.endsWith("\\|")&&(t=t.slice(0,-1));let n=[],s="",a=!1;for(let i=0;i<t.length;i++){let r=t[i];if(r==="\\"&&i+1<t.length){s+=r+t[++i];continue}r==="`"&&(a=!a),r==="|"&&!a?(n.push(s.trim()),s=""):s+=r}return n.push(s.trim()),n}function ee(e){let t=e.comment?` <span class="note">\u270E<span class="t"> ${p(e.comment)}</span></span>`:"";return e.verdict==="spike"&&(t+=` <span class="spk">?<span class="t"> ${p(e.reason||"needs research")}</span></span>`,e.findings&&(t+=`<span class="found"><b>Findings</b> <span class="muted">by ${p(e.findings.by)}</span>
+${p(e.findings.text)}</span>`)),t}function be(e){let t=F(e.raw),n=e.verdict==="amended"&&e.amendment!==void 0?e.amendment.includes("|")?F(e.amendment):[e.amendment.trim()]:void 0,s=je.get(e.id)??[],a=Math.max(s.length,t.length,n?.length??0),i=[];for(let o=0;o<a;o++){let c=t[o]??"",l=n?.[o]??(n?"":c);i.push(n&&c!==l?`<span class="old">${N(c)}</span>${c&&l?" ":""}<span class="new">${N(l)}</span>`:N(c))}let r=(e.reason&&e.verdict!=="spike"?` <span class="why">(${p(e.reason)})</span>`:"")+ee(e);return i.map((o,c)=>`<td style="text-align:${s[c]??"left"}"><span class="c">${o}</span>${c===a-1?r:""}</td>`).join("")}var je=new Map;function Be(e){if(e.block==="row")return be(e);if(e.block==="code"){let n=(e.reason&&e.verdict!=="spike"?`
+<span class="why">(${p(e.reason)})</span>`:"")+(ee(e)?`
+`+ee(e).trim():"");return e.verdict==="amended"?`<span class="old">${p(e.raw)}</span>
+<span class="new">${p(e.amendment??"")}</span>${n}`:`<span class="c">${p(e.raw)}</span>${n}`}let t=(e.reason&&e.verdict!=="spike"?` <span class="why">(${p(e.reason)})</span>`:"")+ee(e);return e.verdict==="amended"?`<span class="old">${N(e.raw)}</span> <span class="new">${N(e.amendment??"")}</span>${t}`:`<span class="c">${N(e.raw)}</span>${t}`}function lt(e){let t=e[0]?.kind==="text"?e[0].text:"",[n="",s=""]=t.split(`
+`),a=F(s).map(o=>o.startsWith(":")&&o.endsWith(":")?"center":o.endsWith(":")?"right":"left"),i=F(n).map((o,c)=>`<th style="text-align:${a[c]??"left"}">${N(o)}</th>`),r=[];for(let o of e){if(o.kind!=="stmt")continue;let c=v.get(o.id);je.set(c.id,F(n).map((l,m)=>a[m]??"left")),r.push(`<tr class="st ${c.verdict}" data-id="${c.id}" tabindex="-1" aria-description="${G[c.verdict]}">${be(c)}</tr>`)}return`<table class="md"><thead class="ctx"><tr>${i.join("")}</tr></thead><tbody>${r.join("")}</tbody></table>`}function ut(){let e=[],t=d.pieces;for(let n=0;n<t.length;n++){let s=t[n];if(s.kind==="table")e.push(lt(s.parts));else if(s.kind==="text"){let a=s.text;t[n+1]?.kind==="table"&&(a=a.replace(/\n[ \t]*$/,"")),t[n-1]?.kind==="table"&&(a=a.replace(/^\n/,"")),e.push(`<span class="ctx">${dt(a)}</span>`)}else{let a=v.get(s.id);e.push(`<span class="st ${a.verdict}${a.block==="code"?" code":""}" data-id="${a.id}" tabindex="-1" aria-description="${G[a.verdict]}">${Be(a)}</span>`)}}C.innerHTML=e.join(""),W(),u("empty").style.display=f.length?"none":"block",f.length||(u("empty").textContent="No statements to review in this document."),w(!1)}var Pe={approved:"=",declined:"-",amended:"~",spike:"?",pending:""},ge=0;function W(){ge||(ge=requestAnimationFrame(()=>{ge=0,pt()}))}function pt(){let e=C.getBoundingClientRect(),t=new Map;for(let s of f){let a=v.get(s);if(!(Pe[a.verdict]+(a.comment?"\u270E":"")))continue;let r=L(s)?.getClientRects()[0];if(!r)continue;let o=Math.round(r.top-e.top),c=t.get(o)??{top:o,h:r.height,marks:[]};c.marks.push(`<span class="${a.verdict}">${p(Pe[a.verdict])}</span>${a.comment?'<span class="nt">\u270E</span>':""}`),t.set(o,c)}let n=C.querySelector("#gutter");n||(n=document.createElement("div"),n.id="gutter",n.setAttribute("aria-hidden","true"),C.appendChild(n)),n.innerHTML=[...t.values()].map(s=>`<div style="top:${s.top}px;height:${s.h}px">${s.marks.join("")}</div>`).join("")}function L(e){return C.querySelector(`.st[data-id="${CSS.escape(e)}"]`)}function ce(e){let t=v.get(e),n=L(e);if(n){if(n.setAttribute("aria-description",G[t.verdict]),n.className=`st ${t.verdict}${t.block==="code"?" code":""}${e===f[h]?" cur":""}${S!==null&&pe().includes(e)?" sel":""}`,W(),t.block==="row")return void(n.innerHTML=be(t));n.innerHTML=Be(t)}}var G={pending:"pending",approved:"approved",declined:"declined",amended:"amended",spike:"spike, needs research"};function mt(e){let t=u("sr");t.textContent="",requestAnimationFrame(()=>t.textContent=e)}function w(e=!0){C.querySelectorAll(".st.cur").forEach(a=>{a.classList.remove("cur"),a.removeAttribute("aria-current")}),C.querySelectorAll(".st.narr").forEach(a=>a.classList.remove("narr"));let t=f[h],n=t&&L(t);if(!n)return M();n.classList.add("cur"),n.setAttribute("aria-current","true"),!x&&!document.querySelector(".overlay.on, #done.on")&&n.focus({preventScroll:!0}),W();let s=v.get(t).narrative;if(s)for(let a of d.statements)a.narrative===s&&a.id!==t&&L(a.id)?.classList.add("narr");n.scrollIntoView({block:"center",behavior:e&&!ft.matches?"smooth":"auto"}),M(),clearTimeout(De),De=setTimeout(()=>$.cursor(t).catch(()=>{}),1e3)}function de(){let e={total:f.length,approved:0,declined:0,amended:0,spike:0,pending:0};for(let t of d.statements)e[t.verdict]++;return e}function He(){return d.statements.filter(e=>e.comment).length+(d.comment?1:0)}function Ve(e){let t=e?.headingPath??[];return(t.length>1?t.slice(1):t).slice(-2).join(" \u203A ")}function M(){let e=de(),t=e.total-e.pending-e.spike,n=v.get(f[h]),s=Ve(n),a=[`<span>${p(d.file)}</span>`,s?`<span class="hp">${p(s)}</span>`:"",n?.narrative?`<span class="nv">\u201C${p(n.narrative)}\u201D</span>`:""],i=[`<span><b>${t}</b> of ${e.total}</span>`,e.declined?`<span>${e.declined} declined</span>`:"",e.amended?`<span class="acc">${e.amended} amended</span>`:"",e.spike?`<span class="spkc">${I(e.spike,"spike")}${d.spikes.some(o=>o.status==="answered")?", findings in":""}</span>`:"",He()?`<span>\u270E ${He()}</span>`:"",q?`<span>doc ${q.position} of ${q.total}</span>`:""],r=T?`<span class="warn">Not connected${k.length?` \xB7 ${I(k.length,"change")} waiting to save`:", trying again"}</span>`:ne?`<span class="warn">Not saved: ${p(ne)}</span>`:d.version!=="0.4.0"?`<span class="warn">Server runs mrgn ${p(d.version??"older than 0.3.6")}, page 0.4.0: restart the review</span>`:S!==null?`<span class="acc">${pe().length} selected \xB7 A D E S X apply to all \xB7 Esc clears</span>`:d.finished?`<span class="acc">${$.mode==="mcp"?"Finished and sent to the agent":"Finished. You can close this tab"}</span>`:e.pending===0&&e.total?`<span class="acc">${e.spike?"Only spikes left \xB7 \u21E7S research \xB7 \u21E7Enter finish":"All reviewed \xB7 \u21E7Enter to finish"}</span>`:'<span class="keys"><b>A</b> approve <b>D</b> decline <b>E</b> amend <b>?</b> more</span>';Ie.innerHTML=`<div class="in"><div class="l">${a.filter(Boolean).join("")}</div><div class="m">${i.filter(Boolean).join("")}</div><div class="r">${r}</div></div>`}function Ae(e){let t=de(),n=Ve(v.get(f[h]));g([`${e} ${h+1} of ${t.total}`,n,t.declined?`${t.declined} declined`:"",t.pending?`${t.pending} pending`:"all reviewed"].filter(Boolean).join(" \xB7 "),4e3)}function _(){((f[h]?L(f[h]):null)??rt).focus({preventScroll:!0})}function g(e,t=2200){Q.textContent=e,Q.classList.add("on"),clearTimeout(g.t),g.t=setTimeout(()=>Q.classList.remove("on"),t)}var De;function b(e,t,n,s,a=!0){let i=e.map(r=>We(v.get(r)));a&&$e.push({ids:e,prev:i,cur:h});for(let r of e){let o=v.get(r);o.verdict=t,o.amendment=t==="amended"?n:void 0,o.reason=t==="pending"?void 0:s||void 0,ce(r)}d.finished=!1,t!=="spike"&&(d.spikes=d.spikes.filter(r=>!e.includes(r.id))),M(),mt(e.length>1?`${e.length} statements ${G[t]}`:G[t]),le({kind:"decide",ids:e,verdict:t,amendment:n,reason:s,expect:i.map((r,o)=>se.has(e[o])?null:r)}),t==="spike"&&ue().then(B)}var k=[],U=!1,_e,X=1e3,Fe=[];function le(e){ve++,k.push(e),J()}function ye(e){return e.kind==="decide"?e.ids:e.id?[e.id]:[]}function Ee(e){return e instanceof H?e:new H(String(e?.message??e),"refused")}async function J(){if(U||!k.length)return;clearTimeout(_e),U=!0;let e=!1;for(;k.length;){let t=k[0];try{await(t.kind==="decide"?$.decide(t.ids,t.verdict,t.amendment,t.reason,t.expect):$.comment(t.id,t.text,t.expect)),k.shift(),ye(t).forEach(n=>se.delete(n)),ne=void 0,X=1e3,T&&(e=!0),T=!1,ie?.postMessage("saved")}catch(n){let s=Ee(n);if(s.kind==="offline"){T||g("Lost the review server. Your changes stay on this page and save when it answers again",5e3),T=!0,_e=setTimeout(()=>{J()},X),X=Math.min(X*2,15e3);break}k.shift(),s.kind==="conflict"?(g("Another tab changed this statement first. This page now shows that version; your change was not saved",6e3),await $.load().then(Ue,()=>{})):(ye(t).forEach(a=>se.add(a)),ne=s.message,g(`Not saved: ${s.message}`,5e3))}M()}U=!1,e&&!k.length&&g("Reconnected. Every change is saved"),M(),Fe.splice(0).forEach(t=>t())}function ue(){return U?new Promise(e=>Fe.push(e)):Promise.resolve()}function Ue(e){let t=new Set([...k.flatMap(ye),...se]),n=0;for(let s of e.statements){let a=v.get(s.id);!a||t.has(s.id)||a.verdict===s.verdict&&(a.amendment??"")===(s.amendment??"")&&(a.reason??"")===(s.reason??"")&&(a.comment??"")===(s.comment??"")||(a.verdict=s.verdict,a.amendment=s.amendment,a.reason=s.reason,a.comment=s.comment,ce(a.id),n++)}return k.some(s=>s.kind==="comment"&&!s.id)||(d.comment=e.comment),e.finished&&(d.finished=!0),M(),n}function I(e,t){return`${e} ${t}${e===1?"":"s"}`}function We(e){return{verdict:e.verdict,amendment:e.amendment,reason:e.reason}}function A(e=h){for(let t=1;t<=f.length;t++){let n=(e+t)%f.length;if(v.get(f[n]).verdict==="pending")return h=n,w()}w()}function Ke(e){Y(),h=Math.max(0,Math.min(f.length-1,h+e)),w()}function pe(){if(S===null)return[f[h]];let[e,t]=S<h?[S,h]:[h,S];return f.slice(e,t+1)}function Ge(e){S===null&&(S=h),h=Math.max(0,Math.min(f.length-1,e)),h===S&&(S=null),Ye(),w()}function Ye(){if(C.querySelectorAll(".st.sel").forEach(e=>e.classList.remove("sel")),S!==null)for(let e of pe())L(e)?.classList.add("sel")}function Y(){S!==null&&(S=null,Ye(),M())}function z(e){let t=f.indexOf(e[e.length-1]);Y(),t>=0&&(h=t)}function Le(e,t){if(e.tagName==="TR"){let n=document.createElement("tr"),s=document.createElement("td");return s.colSpan=e.children.length||1,s.appendChild(t),n.appendChild(s),e.after(n),()=>n.remove()}return e.after(t),()=>t.remove()}function R(e,t="",n="reason, optional (Enter to save, Esc to skip)",s,a="Save"){return x=!0,new Promise(i=>{let r=document.createElement("input");r.className="reason",r.placeholder=n,r.setAttribute("aria-label",n.replace(/\s*\(.*\)$/,"")),r.value=t;let o=Le(e,xe(r,s??"",a));r.focus();let c=!1,l=m=>{c||(c=!0,o(),x=!1,_(),i(m))};r.addEventListener("keydown",m=>{m.stopPropagation(),m.key==="Enter"?l(r.value.trim()):m.key==="Escape"&&l(null)}),r.addEventListener("blur",()=>l(r.value.trim()||null))})}function Je(e){let t=L(e.id);return x=!0,new Promise(n=>{let s=document.createElement("textarea");s.className="edit",s.value=e.amendment??e.raw,t.style.display="none";let a=e.block==="code",i=a?`${we}Enter save \xB7 Enter new line \xB7 Esc cancel`:"Enter save \xB7 \u21E7Enter new line \xB7 Esc cancel",r=Le(t,xe(s,i)),o=()=>{s.style.height="auto",s.style.height=s.scrollHeight+"px"};o(),s.addEventListener("input",o),s.focus(),s.setSelectionRange(s.value.length,s.value.length);let c=l=>{r(),t.style.display="",x=!1,_(),n(l)};s.addEventListener("keydown",l=>{if(l.stopPropagation(),l.key==="Enter"&&(l.metaKey||l.ctrlKey||!a&&!l.shiftKey)){l.preventDefault();let y=s.value.trim();c(y&&y!==e.raw?y:null)}else l.key==="Escape"&&c(null)})})}var ft=matchMedia("(prefers-reduced-motion: reduce)"),ht=matchMedia("(pointer: coarse)"),gt=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent),we=gt?"\u2318":"Ctrl+",vt=0;function xe(e,t,n="Save"){let s=document.createElement("div");s.className="editbox";let a=document.createElement("div");a.className="edithint";let i=document.createElement("span");i.className="keyhint",i.textContent=t,t&&(i.id=`hint-${++vt}`,e.setAttribute("aria-describedby",i.id));let r=(c,l,m)=>{let y=document.createElement("button");return y.type="button",y.className=m,y.textContent=c,y.addEventListener("pointerdown",K=>{K.preventDefault(),e.dispatchEvent(new KeyboardEvent("keydown",{...l,bubbles:!0,cancelable:!0}))}),y},o=document.createElement("span");return o.className="acts",o.append(r("Cancel",{key:"Escape"},"cancel"),r(n,{key:"Enter",ctrlKey:!0,metaKey:!0},"ok")),a.append(i,o),s.append(e,a),s}function yt(e){let t=e.map(s=>L(s.id)),n=e.map(s=>s.amendment??s.raw).join(" ");return x=!0,new Promise(s=>{let a=document.createElement("textarea");a.className="edit",a.value=n,t.forEach(c=>c.style.display="none");let i=Le(t[t.length-1],xe(a,"Enter save \xB7 \u21E7Enter new line \xB7 Esc cancel")),r=()=>{a.style.height="auto",a.style.height=a.scrollHeight+"px"};r(),a.addEventListener("input",r),a.focus(),a.setSelectionRange(a.value.length,a.value.length);let o=c=>{i(),t.forEach(l=>l.style.display=""),x=!1,_(),s(c)};a.addEventListener("keydown",c=>{if(c.stopPropagation(),c.key==="Enter"&&!c.shiftKey){c.preventDefault();let l=a.value.trim();o(l&&l!==n?l:null)}else c.key==="Escape"&&o(null)})})}function wt(e){$e.push({ids:e,prev:e.map(t=>({...We(v.get(t))})),cur:h})}function Re(e){C.querySelectorAll(".st.scope").forEach(t=>t.classList.remove("scope"));for(let t of e)L(t)?.classList.add("scope")}function kt(e){return e.narrative?d.statements.filter(t=>t.narrative===e.narrative&&t.verdict==="pending").map(t=>t.id).concat(e.verdict==="pending"?[]:[e.id]):[e.id]}function ae(e){let t=/^Key([A-Z])$/.exec(e.code);return t?e.shiftKey?t[1]:t[1].toLowerCase():e.code==="Slash"&&e.shiftKey?"?":e.key}async function Z(e){if(x||e.metaKey||e.ctrlKey||e.altKey)return;if(re.classList.contains("on"))return St(e);if(he.classList.contains("on")){if(e.key==="Tab"||e.key==="Shift")return;if(he.classList.remove("on"),e.key==="Escape"||ae(e)==="?")return void e.preventDefault()}if(oe.classList.contains("on"))return Ct(e);if(D.classList.contains("on"))return Mt(e);let t=v.get(f[h]),n=ae(e);if(n==="?")return void he.classList.add("on");if(n==="Enter"&&e.shiftKey)return e.preventDefault(),$t();if(!t)return;if(n==="Escape"&&S!==null)return Y();let s=n==="J"||(n==="ArrowDown"||n==="ArrowRight")&&e.shiftKey,a=n==="K"||(n==="ArrowUp"||n==="ArrowLeft")&&e.shiftKey;if(s||a)return e.preventDefault(),Ge(h+(s?1:-1));let i=pe(),r=i.length>1,o=L(i[i.length-1]);switch(n){case"j":case"ArrowDown":case"ArrowRight":return e.preventDefault(),Ke(1);case"k":case"ArrowUp":case"ArrowLeft":return e.preventDefault(),Ke(-1);case"n":return A();case"f":document.body.classList.toggle("focus");return;case"g":return tt();case"a":return r?(b(i,"approved"),g(`Approved ${i.length} \xB7 U undoes`),z(i),A()):(b([t.id],"approved",void 0,t.verdict==="approved"?t.reason:void 0),A());case"A":case"D":{e.preventDefault();let c=n==="A",l=c?"A approves":"D declines";if(!t.narrative)return g(d.statements.some(O=>O.narrative)?`This statement is in no narrative. ${l} just this one; G lists the narratives`:`This review has no narratives. ${l} just this statement`,5e3);let m=kt(t);Re(m);let y=c?"approve":"decline",K=await R(L(t.id),"","reason, optional",`${c?"Approve":"Decline"} ${I(m.length,"statement")} in \u201C${t.narrative}\u201D \xB7 Enter ${y}s ${m.length>1?"all":"it"} \xB7 Esc cancels`,`${c?"Approve":"Decline"} ${m.length}`);return Re([]),K===null?w():(b(m,c?"approved":"declined",void 0,K||void 0),g(`${c?"Approved":"Declined"} ${m.length} in \u201C${t.narrative}\u201D \xB7 U undoes`,4e3),A())}case"d":{e.preventDefault();let c=await R(o,!r&&t.verdict==="declined"?t.reason??"":"","reason, optional",r?`Decline ${i.length} selected \xB7 Enter declines all \xB7 Esc cancels`:"Enter declines \xB7 Esc cancels","Decline");return c===null?w():(b(i,"declined",void 0,c||void 0),r&&g(`Declined ${i.length} \xB7 U undoes`),z(i),A())}case"e":{if(e.preventDefault(),r){let m=i.map(O=>v.get(O));if(m.some(O=>O.block==="code"||O.block==="row"))return g("Amend code blocks and table rows one at a time");let y=await yt(m);if(y===null)return w();wt(i),b([i[0]],"amended",y,void 0,!1),b(i.slice(1),"declined",void 0,"merged into the amended passage",!1);let K=await R(L(i[0]),"");return K&&b([i[0]],"amended",y,K,!1),g(`Rewrote ${i.length} statements as one passage`),z(i),A()}let c=await Je(t);if(c===null)return w();b([t.id],"amended",c);let l=await R(L(t.id),"");return l&&b([t.id],"amended",c,l,!1),A()}case"c":{e.preventDefault();let c=await R(L(t.id),t.comment??"","comment to pivot on after the review (Enter to save, Esc to cancel)");if(c!==null){let l=t.comment??"";t.comment=c||void 0,ce(t.id),M(),le({kind:"comment",id:t.id,text:c,expect:l})}return w()}case"C":return e.preventDefault(),void Ze(!1);case"s":{e.preventDefault();let c=await R(o,!r&&t.verdict==="spike"?t.reason??"":"",`spike${r?` for ${i.length} statements`:""}: what needs to be found out before you can decide? (Enter to save, Esc to cancel)`);return c===null?w():(b(i,"spike",void 0,c||"needs research"),z(i),B(),A())}case"S":return e.preventDefault(),Qe();case"r":{if(t.verdict==="pending")return g("Decide first, then add a reason");e.preventDefault();let c=await R(L(t.id),t.reason??"");return c!==null&&b([t.id],t.verdict,t.amendment,c),w()}case"x":case"Backspace":return e.preventDefault(),b(i,"pending"),Y();case"u":{let c=$e.pop();if(!c)return g("Nothing to undo");for(let l=0;l<c.ids.length;l++){let m=c.prev[l];b([c.ids[l]],m.verdict,m.amendment,m.reason,!1)}return h=c.cur,w()}}}async function $t(){if(k.length&&!T&&await ue(),k.length)return J(),g(ze(),6e3);await Ze(!0)}function V(e,t=90){let n=e.replace(/\s+/g," ").trim();return n.length>t?n.slice(0,t-1)+"\u2026":n}function Xe(){let e=de(),t=[`${e.approved} approved`,e.declined?`<span class="v-declined">${e.declined} declined</span>`:"",e.amended?`<span class="v-amended">${e.amended} amended</span>`:"",e.spike?`<span class="v-spike">${I(e.spike,"spike")}</span>`:"",e.pending?`<span class="warn">${e.pending} still pending</span>`:""].filter(Boolean);return`${I(e.total,"statement")} \xB7 ${t.join(" \xB7 ")}`}function bt(){let e={declined:"declined",amended:"amended",spike:"spike"},t=f.map(n=>v.get(n)).filter(n=>e[n.verdict]||n.comment).map(n=>{let s=e[n.verdict]??"note",a=n.verdict==="amended"?` <span class="v-amended">\u2192 ${p(V(n.amendment??""))}</span>`:"",i=n.reason?` <span class="muted">\xB7 ${p(V(n.reason,120))}</span>`:"",r=n.comment?` <span class="v-note">\u270E ${p(V(n.comment,120))}</span>`:"";return`<div class="fin"><span class="v-${e[n.verdict]?n.verdict:"note"}">${s}</span><span>${p(V(n.raw))}${a}${i}${r}</span></div>`});return`<p class="tally">${Xe()}</p>${t.length?`<div class="fins">${t.join("")}</div>`:""}`}function ze(){let e=I(k.length,"change");return T?`Can't finish yet: ${e} waiting for the review server. They save as soon as it answers`:`Can't finish yet: ${e} still saving. Try again in a moment`}function Ze(e){x=!0;let t=u("overall"),n=u("overallText");u("overallTitle").textContent=e?"Finish the review":"Overall comment",u("overallSummary").innerHTML=e?bt():"",Q.classList.remove("on"),u("overallLead").textContent=e?"Overall comment, optional: what should happen next with this document? The agent reads it first.":"What should happen next with this document? Optional; the agent reads it first.",u("overallHint").textContent=e?`${we}Enter finishes the review \xB7 Enter new line \xB7 Esc back to the review`:`${we}Enter saves \xB7 Enter new line \xB7 Esc cancels`;let s=a=>i=>{i.preventDefault(),n.dispatchEvent(new KeyboardEvent("keydown",{...a,bubbles:!0,cancelable:!0}))};return u("overallOk").textContent=e?"Finish the review":"Save",u("overallBack").textContent=e?"Back to the review":"Cancel",u("overallOk").onpointerdown=s({key:"Enter",ctrlKey:!0,metaKey:!0}),u("overallBack").onpointerdown=s({key:"Escape"}),n.value=d.comment??"",t.classList.add("on"),n.focus(),new Promise(a=>{let i=()=>{t.classList.remove("on"),n.onkeydown=null,x=!1,_(),a()};n.onkeydown=r=>{if(r.stopPropagation(),r.key==="Escape")return i();if(r.key!=="Enter"||!(r.metaKey||r.ctrlKey))return;r.preventDefault();let o=n.value.trim();d.comment=o||void 0,i(),e?Et(o):le({kind:"comment",text:o})}})}async function Et(e){if(await ue(),k.length)return g(ze(),6e3);try{let t=await $.finish(d,e);d.finished=!0,M(),ie?.postMessage("saved"),await xt(t)}catch(t){let n=Ee(t);if(n.kind==="offline")return T=!0,M(),g("Could not finish: the review server is not answering. Everything is kept on this page; press \u21E7Enter again once it answers",6e3);g(`Could not finish: ${n.message}`,6e3)}}var Lt={approved:"=",declined:"-",amended:"~",spike:"?",pending:"."};async function xt(e){let t=i=>{let r=Math.max(i.lastIndexOf("/"),i.lastIndexOf("\\"))+1;return`<span class="muted">${p(i.slice(0,r))}</span>${p(i.slice(r))}`},n=d.ledgerPath??d.path.replace(/(\.md|\.markdown)?$/i,".mrgn.json");u("doneTitle").textContent=`${d.file} is reviewed`,u("doneTally").innerHTML=Xe(),u("doneStrip").innerHTML=f.map(i=>v.get(i).verdict).map(i=>`<span class="${i}">${Lt[i]}</span>`).join("");let s=$.mode==="mcp"?e==="sent"?"Sent to the agent in this chat.":"The agent reads it with mrgn_result.":q?"The queue run prints every result when it ends.":"The mrgn command that opened this review has printed the result.";u("doneWhere").innerHTML=`<div class="where"><div class="p">${t(d.path)}</div><div class="muted">your verdicts, written into the file as CriticMarkup</div></div><div class="where"><div class="p">${t(n)}</div><div class="muted">the ledger: every verdict, reason and note</div></div><p class="muted">${s}</p>`,u("doneComment").innerHTML=d.comment?`Your note to the agent: \u201C${p(V(d.comment,240))}\u201D`:"";let a="You can close this tab.";if($.mode==="mcp")a="<kbd>Esc</kbd> back to the review, if you want to change a verdict";else if(q){let i=await fetch(`/queue/next?done=${encodeURIComponent(d.path)}`).then(r=>r.json()).catch(()=>({}));a=i.file?`Next in the queue: <b>${p(i.file)}</b>${i.waiting>1?` <span class="muted">and ${i.waiting-1} more</span>`:""}<br><kbd>Enter</kbd> opens it`:"That was the last document in the queue. You can close this tab."}u("doneNext").innerHTML=a,re.classList.add("on"),document.body.classList.add("done"),document.title=`${d.file} \xB7 reviewed \xB7 mrgn`,requestAnimationFrame(()=>requestAnimationFrame(()=>re.classList.add("in")))}var re=u("done");function St(e){if(e.key==="Enter"&&q)return e.preventDefault(),location.assign("/queue");e.key==="Escape"&&$.mode==="mcp"&&(re.classList.remove("on","in"),document.body.classList.remove("done"),document.title=`${d.file} \xB7 mrgn`,w(!1))}var D=u("spikes"),E=0;async function Qe(){if(await ue(),await B(),d.spikes=et(d.spikes),!d.spikes.length){let e=d.elsewhere??[];if(!e.length)return g("No spikes. Press S on a statement that needs research.");let t=e.reduce((n,s)=>n+s.total,0);u("spikeList").innerHTML=`<p>No spikes in this document. ${t} in other document${t>1?"s":""}:</p>`+e.map(n=>`<div class="spike"><div class="txt">${p(n.file)}</div><div class="muted">${n.total} spike${n.total>1?"s":""}${n.answered?`, ${n.answered} with findings`:""} \xB7 open it with <code>mrgn ${p(n.file)}</code></div></div>`).join(""),u("spikeHint").textContent="Esc close \xB7 mrgn spikes lists them all",D.classList.add("on"),D.classList.add("elsewhere");return}D.classList.remove("elsewhere"),u("spikeHint").innerHTML=Tt,E=Math.max(0,d.spikes.findIndex(e=>e.id===f[h])),u("spikeP").textContent=$.mode==="mcp"?"P send to the agent":"P copy research brief",u("spikePBtn").textContent=$.mode==="mcp"?"Send to agent":"Copy brief",me(),D.classList.add("on")}var Tt=document.getElementById("spikeHint")?.innerHTML??"";function et(e){let t=new Map(e.filter(s=>!s.earlier).map(s=>[s.id,s]));return[...f.map(s=>v.get(s)).filter(s=>s.verdict==="spike").map(s=>{let a=t.get(s.id),i=s.reason??a?.question??"";return a?{...a,question:i}:{key:"",status:"open",id:s.id,text:s.raw,question:i,brief:"",findings:s.findings}}),...e.filter(s=>s.earlier)]}function me(){let e={open:"open",claimed:"being researched",answered:"findings in"};u("spikeList").innerHTML=d.spikes.map((t,n)=>{let s=t.status==="claimed"?` by ${p(t.claim?.by??"")}`:t.status==="answered"?` by ${p(t.findings?.by??"")}`:"",a=t.findings&&n===E?`<div class="found">${p(t.findings.text)}</div>`:"",i=t.earlier?'<span class="old">earlier revision \xB7 the statement has changed</span> \xB7 ':"";return`<div class="spike${n===E?" sel":""}${t.earlier?" earlier":""}" data-i="${n}">
+        <div class="q">? ${p(t.question||"needs research")}</div>
+        <div class="txt">${p(t.text)}</div>
+        <div class="muted">${i}${t.key?`<span class="st-${t.status}">${e[t.status]}</span>${s} \xB7 ${t.key}`:'<span class="warn">not saved yet</span>'}</div>${a}</div>`}).join(""),u("spikeList").querySelectorAll(".spike").forEach(t=>t.addEventListener("click",()=>{E=Number(t.dataset.i),me()})),u("spikeList").querySelector(".sel")?.scrollIntoView({block:"nearest"})}function te(){D.classList.remove("on"),_()}function qe(e){let t=f.indexOf(e);t>=0&&(h=t),te(),w()}async function Mt(e){e.preventDefault();let t=ae(e),n=d.spikes[E];if(e.key==="Escape"||t==="S")return te();if(e.key==="ArrowDown"||t==="j")E=Math.min(d.spikes.length-1,E+1);else if(e.key==="ArrowUp"||t==="k")E=Math.max(0,E-1);else if(n){if(n.earlier&&(e.key==="Enter"||t==="a"||t==="d"||t==="e"))return g("This spike is from an earlier revision and its statement has changed. Read its findings, then X to drop it",4e3);if(n.earlier&&t==="x"){if(d.spikes.splice(E,1),E=Math.max(0,Math.min(E,d.spikes.length-1)),le({kind:"decide",ids:[n.id],verdict:"pending"}),g("Earlier spike dropped"),M(),!d.spikes.length)return te()}else{if(e.key==="Enter")return qe(n.id);if(t==="p"){if(!n.key)return g(`This spike is not saved yet, so an agent could not report back. Run mrgn ${d.file} again to reconnect`,6e3);let s=await $.dispatch(n);g(s==="sent"?"Sent to the agent in this chat. Findings will appear here":s==="copied"?"Research brief copied. Paste it into Claude Code, Cursor or any agent; the findings will show up here":`Could not copy. Run: mrgn spike brief ${n.key}`,s==="sent"?void 0:6e3)}else if(t==="a"||t==="d"||t==="x"){let s=t==="a"?"approved":t==="d"?"declined":"pending",a=t==="d"&&n.findings?`Per findings: ${n.findings.text.split(`
+`)[0].slice(0,160)}`:void 0;if(b([n.id],s,void 0,a),d.spikes.splice(E,1),E=Math.min(E,d.spikes.length-1),g(t==="a"?"Approved":t==="d"?"Declined":"Spike dropped"),!d.spikes.length)return te()}else if(t==="e"){qe(n.id);let s=v.get(n.id),a=await Je(s);return a!==null&&b([s.id],"amended",a,n.findings?"Amended after research":void 0),w()}else return}}else return;me()}async function B(){let e=ve;try{let t=await $.load();if(k.length?J():T&&(T=!1),!k.length&&!U&&ve===e){let n=Ue(t);n&&g(`Another tab changed ${I(n,"statement")}. This page now shows them`)}d.spikes=et(t.spikes??[]);for(let n of t.statements){let s=v.get(n.id);!s||(s.findings?.at??"")===(n.findings?.at??"")||(s.findings=n.findings,ce(s.id),n.findings&&s.verdict==="spike"&&g(`Findings in for: ${s.raw.slice(0,60)}\u2026`))}D.classList.contains("on")&&!D.classList.contains("elsewhere")&&me(),M()}catch{T||(T=!0,M())}}var P=0,j=[];function tt(){let e=new Map;for(let n of d.statements)n.narrative&&e.set(n.narrative,[...e.get(n.narrative)??[],n]);if(j=[...e.keys()],!j.length)return g("No narratives tagged in this review");let t=u("narrList");t.innerHTML=j.map((n,s)=>{let a=e.get(n),i=r=>a.filter(o=>o.verdict===r).length;return`<div class="row" data-i="${s}"><span>${p(n)}</span><span class="muted">${a.length} \xB7 ${i("pending")} pending \xB7 ${i("declined")} declined</span></div>`}).join(""),P=Math.max(0,j.indexOf(v.get(f[h])?.narrative??"")),ke(),oe.classList.add("on"),t.querySelectorAll(".row").forEach(n=>n.addEventListener("click",()=>{if(!ht.matches)return Se(Number(n.dataset.i));P=Number(n.dataset.i),ke()}))}function ke(){u("narrList").querySelectorAll(".row").forEach((e,t)=>e.classList.toggle("sel",t===P))}function Se(e){oe.classList.remove("on");let t=j[e],n=f.findIndex(s=>v.get(s).narrative===t&&v.get(s).verdict==="pending");h=n>=0?n:f.findIndex(s=>v.get(s).narrative===t),w()}function Ct(e){e.preventDefault();let t=ae(e);if(e.key==="Escape"||t==="g")oe.classList.remove("on");else if(e.key==="ArrowDown"||t==="j")P=Math.min(j.length-1,P+1);else if(e.key==="ArrowUp"||t==="k")P=Math.max(0,P-1);else if(e.key==="Enter")return Se(P);ke()}function Pt(){let e=t=>[...t.querySelectorAll("textarea, input, button, [tabindex]:not([tabindex='-1'])")].filter(n=>n.offsetParent!==null);for(let t of document.querySelectorAll(".overlay"))new MutationObserver(()=>{let n=t.classList.contains("on");if(n!==(t.dataset.open==="1"))if(t.dataset.open=n?"1":"",n){let s=t.querySelector(".box");t.contains(document.activeElement)||(e(t)[0]??s).focus({preventScroll:!0})}else x||_()}).observe(t,{attributes:!0,attributeFilter:["class"]});document.addEventListener("keydown",t=>{if(t.key!=="Tab")return;let n=document.querySelector(".overlay.on");if(!n)return;let s=e(n);if(t.preventDefault(),!s.length)return n.querySelector(".box").focus();let a=s.indexOf(document.activeElement);s[(a+(t.shiftKey?-1:1)+s.length)%s.length].focus()},!0)}async function Ht(){let e=window.__MRGN_BOOT__;if(e?.empty){document.title="mrgn",u("empty").style.display="block",u("empty").textContent=e.watch?"The review queue is empty. Waiting for new documents\u2026":"The review queue is empty. You can close this tab.",e.watch&&setTimeout(()=>location.reload(),3e3);return}e?.queue&&typeof e.queue=="object"&&(q=e.queue),$=e?.api?ot(e.api):await ct(),d=await $.load(),v=new Map(d.statements.map(i=>[i.id,i]));let t=i=>i.flatMap(r=>r.kind==="stmt"?[r.id]:r.kind==="table"?t(r.parts):[]);f=t(d.pieces),document.title=`${d.file} \xB7 mrgn`,d.spikes??=[];let n=f.findIndex(i=>v.get(i).verdict==="pending"||v.get(i).verdict==="spike"&&!!v.get(i).findings),s=d.cursor?f.indexOf(d.cursor):-1;h=s>=0?s:n>=0?n:0,ut(),Pt(),_(),new ResizeObserver(W).observe(C),document.fonts?.ready.then(W),s>=0&&Ae("Back at"),document.addEventListener("keydown",i=>{Z(i)});try{ie=new BroadcastChannel(`mrgn:${d.sessionId}`),ie.onmessage=()=>{!x&&B()}}catch{}setInterval(()=>{d.finished||x||document.hidden||($.mode==="http"||T||d.spikes.some(i=>i.status!=="answered"))&&B()},4e3);let a=0;document.addEventListener("visibilitychange",()=>{if(document.hidden)return void(a=Date.now());a&&Date.now()-a>5*6e4&&!d.finished&&Ae("Still at"),!x&&!d.finished&&B()}),window.addEventListener("online",()=>{J()}),window.addEventListener("beforeunload",i=>{k.length&&(i.preventDefault(),i.returnValue="")}),document.addEventListener("click",i=>{let r=i.target.closest(".overlay .acts button[data-key], .overlay .acts button[data-narr]");if(!r)return;if(r.dataset.narr){let c=r.dataset.narr;return Se(P),void Z(new KeyboardEvent("keydown",{key:c,code:"Key"+c,shiftKey:!0,cancelable:!0}))}let o=r.dataset.key;Z(new KeyboardEvent("keydown",{key:o,code:o.length===1?"Key"+o.toUpperCase():"",cancelable:!0}))}),Ie.addEventListener("click",i=>{let r=i.target;r.closest(".spkc")?Qe():r.closest(".nv")&&tt()}),u("touch").addEventListener("click",i=>{let r=i.target.closest("button[data-key]");if(!r)return;let[o,c]=[r.dataset.key,r.dataset.shift==="1"],l=o.length===1?"Key"+o.toUpperCase():"";Z(new KeyboardEvent("keydown",{key:c&&o.length===1?o.toUpperCase():o,code:l,shiftKey:c,cancelable:!0}))}),C.addEventListener("click",i=>{let r=i.target.closest(".st");if(!r||x)return;let o=f.indexOf(r.dataset.id);if(i.shiftKey)return Ge(o);Y(),h=o,w()})}Ht().catch(e=>{u("empty").style.display="block",u("empty").textContent=Ee(e).kind==="offline"?"Could not load the review: the review server is not answering. If mrgn has stopped, run it again on this file.":`Could not load the review: ${e?.message??e}`});})();
+</script>
+</body>
+</html>

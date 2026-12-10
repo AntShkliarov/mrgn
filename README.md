@@ -53,7 +53,7 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> (or <kbd>Shift</kbd>+<kbd>J</kbd> <kbd>K</kbd>, <kbd>Shift</kbd>+click) | Select several statements. <kbd>A</kbd>, <kbd>D</kbd>, <kbd>S</kbd> and <kbd>X</kbd> then act on all of them, and <kbd>E</kbd> rewrites them as one passage. <kbd>Esc</kbd> clears the selection |
 | **Verdicts** | |
 | <kbd>A</kbd> | Approve and move to the next statement |
-| <kbd>D</kbd> | Decline. Type a reason and press Enter, or Esc to skip the reason |
+| <kbd>D</kbd> | Decline. Type a reason if you like and press Enter; <kbd>Esc</kbd> cancels |
 | <kbd>E</kbd> | Amend: rewrite the statement in place (keys under [Editing](#editing)) |
 | <kbd>X</kbd> | Back to pending |
 | <kbd>U</kbd> | Undo |
@@ -65,14 +65,16 @@ A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each hi
 | <kbd>S</kbd> | Spike: you can't decide without research. Type what needs finding out |
 | <kbd>Shift</kbd>+<kbd>S</kbd> | Spikes view: hand research briefs to agents, read findings, decide |
 | **Narratives** | |
-| <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see [Narratives](#narratives)) |
+| <kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Approve or decline a whole narrative (see [Narratives](#narratives)). Its statements are highlighted first; Enter acts on all of them, <kbd>Esc</kbd> changes nothing |
 | <kbd>G</kbd> | Narratives overview |
 | **View and finish** | |
 | <kbd>F</kbd> | Focus dimming on or off |
-| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Finish the review |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Finish: shows the tally and every change, then <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> finishes |
 | <kbd>?</kbd> | All keys |
 
-You can also click any statement to jump to it.
+You can also click any statement to jump to it. <kbd>Esc</kbd> always cancels and never commits anything.
+
+The left margin marks every decided statement: `=` approved, `-` declined, `~` amended, `?` spike, `✎` a comment. The bar at the bottom shows where you are, how far you are, and the one thing that matters now, such as changes waiting for a server that stopped answering. On a phone or tablet, a thumb bar at the bottom carries Approve, Decline, Amend, Undo, Note, Spike and Finish.
 
 ### Editing
 
@@ -81,9 +83,9 @@ You can also click any statement to jump to it.
 | Editing | Save | New line | Cancel |
 |---|---|---|---|
 | A sentence, or several selected statements as one passage | <kbd>Enter</kbd> | <kbd>Shift</kbd>+<kbd>Enter</kbd> | <kbd>Esc</kbd> |
-| A code block | <kbd>Shift</kbd>+<kbd>Enter</kbd> or <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> | <kbd>Enter</kbd> | <kbd>Esc</kbd> |
+| A code block | <kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> | <kbd>Enter</kbd> | <kbd>Esc</kbd> |
 
-After saving, mrgn asks for an optional reason. <kbd>Enter</kbd> keeps it and <kbd>Esc</kbd> skips it.
+<kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves in every editor. After saving, mrgn asks for an optional reason. <kbd>Enter</kbd> keeps it and <kbd>Esc</kbd> skips it.
 
 ### Several statements at once
 

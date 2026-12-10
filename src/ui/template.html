@@ -2,65 +2,73 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>mrgn</title>
 <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB3aWR0aD0iNjQiIGhlaWdodD0iNjQiIHJ4PSIxNCIgZmlsbD0iI0Y3RjdGNCIvPgogIDxyZWN0IHg9IjAuNSIgeT0iMC41IiB3aWR0aD0iNjMiIGhlaWdodD0iNjMiIHJ4PSIxMy41IiBmaWxsPSJub25lIiBzdHJva2U9IiMxRDFEMUIiIHN0cm9rZS1vcGFjaXR5PSIuMDgiLz4KICA8IS0tIHRoZSBtYXJnaW4gLS0+CiAgPHJlY3QgeD0iMTciIHk9IjEyIiB3aWR0aD0iMi41IiBoZWlnaHQ9IjQwIiByeD0iMS4yNSIgZmlsbD0iIzFGOEVDOSIvPgogIDwhLS0gZGltbWVkIGxpbmVzIG9mIHRleHQsIG9uZSBpbiBmb2N1cyAtLT4KICA8cmVjdCB4PSIyNSIgeT0iMTYiIHdpZHRoPSIyNCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIgZmlsbC1vcGFjaXR5PSIuMTYiLz4KICA8cmVjdCB4PSIyNSIgeT0iMjUiIHdpZHRoPSIyOCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzFEMUQxQiIvPgogIDxyZWN0IHg9IjI1IiB5PSIzNCIgd2lkdGg9IjIwIiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDxyZWN0IHg9IjI1IiB5PSI0MyIgd2lkdGg9IjE2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjMUQxRDFCIiBmaWxsLW9wYWNpdHk9Ii4xNiIvPgogIDwhLS0gdGhlIHZlcmRpY3QgbWFyayBpbiB0aGUgbWFyZ2luIC0tPgogIDxjaXJjbGUgY3g9IjExIiBjeT0iMjciIHI9IjIuNiIgZmlsbD0iIzFGOEVDOSIvPgo8L3N2Zz4K">
 <style>
 :root {
-  --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1f8ec9;
-  --decline: #a8a8a1; --sel: rgba(31,142,201,.08); --spike: #b7791f;
+  /* Every text colour holds 4.5:1 on the page (accent 4.9, spike 5.0, warn 5.4, soft 4.7). */
+  --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1673a6;
+  --decline: #8f8f89; --sel: rgba(31,142,201,.08); --spike: #94600f; --warn: #b8382c;
   --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Mono S", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --dim: .26;
 }
 :root[data-theme="dark"] {
   --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
-  --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a;
+  --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a; --warn: #ef7266;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #1b1b1b; --ink: #e6e6e1; --soft: #a2a29b; --faint: #5c5c57; --accent: #4fb3e6;
-    --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a;
+    --decline: #6b6b66; --sel: rgba(79,179,230,.10); --spike: #e0a54a; --warn: #ef7266;
   }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
-body { font: 17px/1.75 var(--font); -webkit-font-smoothing: antialiased; }
+body { font: 1.0625rem/1.75 var(--font); -webkit-font-smoothing: antialiased; }
 #scroll { height: 100%; overflow-y: auto; outline: none; }
 #doc {
-  max-width: 68ch; margin: 0 auto; padding: 42vh 28px 50vh;
+  position: relative; max-width: 68ch; margin: 0 auto; padding: 42vh 28px 50vh;
   white-space: pre-wrap; word-wrap: break-word; tab-size: 4;
 }
 /* Dimming mixes each colour toward the background (no opacity, so text stays crisp). */
 .ctx, .st { --k: 100%; transition: color .25s; }
-.ctx { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
-.ctx .h { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); font-weight: 600; }
+/* Context (headings, list marks, table headers) reads in the soft ink, never the faint one: it is how you find your place. */
+.ctx { --k: 85%; color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); }
+.ctx .h { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); font-weight: 600; }
 .st { color: color-mix(in srgb, var(--soft) var(--k), var(--bg)); cursor: pointer; }
 .st.approved { color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); }
 .st.declined:not(tr), .st.amended .old, tr.st .old { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
 .st.declined .c, .st .old { text-decoration: line-through; text-decoration-thickness: 1px; }
 .st.amended .new { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); }
 .st .mk { color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
-table.md { border-collapse: collapse; white-space: normal; font-size: 15px; line-height: 1.55; margin: 6px 0 0 -10px; }
+table.md { border-collapse: collapse; white-space: normal; font-size: .9375rem; line-height: 1.55; margin: 6px 0 0 -10px; }
 table.md th, table.md td { text-align: left; vertical-align: top; padding: 5px 18px 5px 10px; }
-table.md thead th { font-weight: 600; border-bottom: 1px solid color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+table.md thead th { font-weight: 600; color: color-mix(in srgb, var(--ink) var(--k), var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+/* The margin: a mark beside the first line of every decided statement. It does not dim with focus. */
+#gutter { position: absolute; top: 0; left: 0; width: 28px; pointer-events: none; }
+#gutter > div { position: absolute; right: 8px; display: flex; align-items: center; gap: 1px; font-size: .8125rem; line-height: 1; color: var(--soft); white-space: nowrap; }
+#gutter .amended { color: var(--accent); }
+#gutter .spike { color: var(--spike); font-weight: 600; }
+#gutter .nt { color: var(--accent); font-size: .6875rem; }
 tr.st.declined { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
 tr.st.cur { background: var(--sel); }
 tr.st.amended { text-decoration: none; }
-.st.code { display: inline-block; width: 100%; font-size: 15px; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
+.st.code { display: inline-block; width: 100%; font-size: .9375rem; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
 .st.code.cur { background: var(--sel); }
 .st .note { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); font-style: italic; text-decoration: none; }
 .st .note .t { display: none; }
 .st.cur .note .t { display: inline; }
-tr.st.cur .note { display: block; font-size: 13px; }
+tr.st.cur .note { display: block; font-size: .8125rem; }
 .st .spk { color: color-mix(in srgb, var(--spike) var(--k), var(--bg)); font-weight: 600; }
 .st .spk .t { display: none; font-weight: 400; font-style: italic; }
 .st.cur .spk .t { display: inline; }
 .st.spike .c { text-decoration: underline dotted color-mix(in srgb, var(--spike) var(--k), var(--bg)); text-underline-offset: 4px; }
 .st .found { display: none; }
-.st.cur .found { display: block; white-space: pre-wrap; margin: 8px 0 4px; padding: 8px 12px; border-left: 2px solid var(--spike); background: var(--sel); font-size: 15px; line-height: 1.6; color: var(--ink); }
+.st.cur .found { display: block; white-space: pre-wrap; margin: 8px 0 4px; padding: 8px 12px; border-left: 2px solid var(--spike); background: var(--sel); font-size: .9375rem; line-height: 1.6; color: var(--ink); }
 .st .found .muted { color: var(--soft); font-weight: 400; }
 #bar .spkc { color: var(--spike); }
-#bar .warn, #spikeList .warn { color: #d0473b; font-weight: 600; }
+#bar .warn, #spikeList .warn { color: var(--warn); font-weight: 600; }
 #spikeList .spike { padding: 10px 12px; border-radius: 4px; cursor: pointer; margin-bottom: 4px; }
 #spikeList .spike.sel { background: var(--sel); }
 #spikeList .q { color: var(--spike); }
@@ -71,26 +79,81 @@ tr.st.cur .note { display: block; font-size: 13px; }
 #spikeList .st-answered { color: var(--spike); font-weight: 600; }
 .st .why { font-style: italic; color: var(--soft); text-decoration: none; display: none; }
 .st.cur .why { display: inline; }
-tr.st.cur .why { display: block; font-size: 13px; }
+tr.st.cur .why { display: block; font-size: .8125rem; }
 .st.cur { --k: 100%; }
-.st.sel { --k: 100%; background: var(--sel); border-radius: 3px; box-shadow: 0 0 0 3px var(--sel); }
-.st.sel.pending { color: var(--ink); }
+.st.sel, .st.scope { --k: 100%; background: var(--sel); border-radius: 3px; box-shadow: 0 0 0 3px var(--sel); }
+.st.sel.pending, .st.scope.pending { color: var(--ink); }
 .st.cur.pending, .st.cur.spike { color: var(--ink); }
-body.focus .ctx { --k: 45%; }
-body.focus .st:not(.cur) { --k: 34%; }
-body.focus .st.approved:not(.cur) { --k: 42%; }
-body.focus .st.narr:not(.cur) { --k: 60%; }
-body.focus .st.sel { --k: 100%; }
-.edithint { font-size: 12px; color: var(--soft); margin: -2px 0 6px 8px; white-space: normal; }
+/* Focus dims everything but the current statement, down to a floor that stays readable (about 2.4:1 and up; headings 3.5:1). */
+body.focus .ctx { --k: 55%; }
+body.focus .st:not(.cur) { --k: 62%; }
+body.focus .st.approved:not(.cur) { --k: 52%; }
+/* A decision you made should stay legible as one: declines and amendments dim less. */
+body.focus .st.declined:not(.cur), body.focus .st.amended:not(.cur) { --k: 82%; }
+body.focus .st.narr:not(.cur) { --k: 80%; }
+body.focus .st.sel, body.focus .st.scope { --k: 100%; }
+.edithint { font-size: .75rem; color: var(--soft); margin: -2px 0 6px 8px; white-space: normal; }
+.edithint:has(.keyhint:empty) { margin: 0; }
+.edithint .acts, .overlay .acts, #touch { display: none; }
+/* Touch screens: no keyboard, so the keys become buttons within thumb reach. */
+#touch button, .edithint .acts button, .overlay .acts button {
+  font: inherit; font-size: .9375rem; color: var(--ink); background: var(--sel); border: 0; border-radius: 6px; min-height: 44px; padding: 0 14px; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+#touch button:active, .edithint .acts button:active, .overlay .acts button:active { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+#touch .primary, .edithint .acts .ok, .overlay .acts .ok { background: var(--ink); color: var(--bg); font-weight: 600; }
+@media (pointer: coarse) {
+  :root { --touch-h: calc(120px + env(safe-area-inset-bottom)); }
+  #touch {
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 40px 52px; gap: 8px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid color-mix(in srgb, var(--faint) 60%, var(--bg));
+  }
+  #touch .sm { min-height: 40px; font-size: .8125rem; color: var(--soft); background: transparent; }
+  #touch .v { grid-row: 2; }
+  #touch .primary { grid-column: span 2; }
+  body #bar { bottom: var(--touch-h); padding-bottom: 6px; }
+  #bar .r:has(.keys) { display: none; }
+  #doc { padding-bottom: calc(50vh + var(--touch-h)); }
+  body.done #touch, body:has(.overlay.on) #touch { display: none; }
+  .edithint { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+  .edithint .keyhint { display: none; }
+  .edithint .acts { display: flex; gap: 8px; margin-left: auto; }
+  .overlay .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  #overallHint, #spikeHint, #narr .keyline { display: none; }
+  .overlay .acts.wrap { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #narr .acts.wrap { grid-template-columns: 1fr 1fr; }
+  #narrList .row { min-height: 44px; flex-direction: column; justify-content: center; gap: 0; padding: 8px 10px; line-height: 1.5; }
+  .overlay .acts button { padding: 0 8px; white-space: nowrap; }
+  /* The spike count and the narrative name open their lists: the bar's only tappable words. */
+  #bar .l, #bar .m { line-height: 28px; }
+  #bar .spkc, #bar .nv { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+  input.reason, textarea.edit { font-size: 1rem; } /* iOS zooms into anything smaller */
+}
 textarea.edit, input.reason {
   font: inherit; color: var(--ink); background: var(--sel); border: 0; outline: none;
   width: 100%; display: block; padding: 4px 8px; margin: 6px 0; border-radius: 3px; resize: none;
 }
-input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
+input.reason { font-style: italic; font-size: .9375rem; color: var(--soft); }
 #bar {
-  position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 20px 12px;
-  font-size: 12.5px; color: var(--soft); background: linear-gradient(transparent, var(--bg) 40%);
-  display: flex; justify-content: center; gap: 1.6em; pointer-events: none; white-space: nowrap; overflow: hidden;
+  position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 20px 12px;
+  font-size: .7812rem; color: var(--soft); background: linear-gradient(transparent, var(--bg) 40%); pointer-events: none;
+}
+/* Three fixed zones: where (left), how far (middle), what now (right). */
+#bar .in { max-width: 1160px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 2.4em; }
+#bar .l, #bar .m, #bar .r { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bar .r { text-align: right; }
+#bar .l > span + span::before { content: "›"; margin: 0 .6em; color: var(--faint); }
+#bar .l .nv::before { content: "·"; }
+#bar .m > span + span { margin-left: 1.4em; }
+#bar .hp { color: var(--ink); }
+/* Narrow: two lines. Where you are on top; progress and the one thing that matters below it. */
+@media (max-width: 760px) {
+  #bar .in { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 1.2em; }
+  #bar .l { grid-column: 1 / -1; }
+  #bar .r { min-width: 0; }
+  #bar .r:has(.warn) { grid-column: 1 / -1; text-align: left; }
+  #bar .r:has(.keys) { display: none; }
 }
 #bar b { color: var(--ink); font-weight: 600; }
 #bar .acc { color: var(--accent); }
@@ -99,30 +162,83 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   align-items: center; justify-content: center; padding: 24px; overflow: auto;
 }
 .overlay.on { display: flex; }
-.overlay .box { max-width: 60ch; width: 100%; font-size: 15px; line-height: 1.9; }
+.overlay .box { max-width: 60ch; width: 100%; font-size: .9375rem; line-height: 1.9; }
 .overlay .box { max-height: 100%; overflow-y: auto; }
 #help .box { max-width: 96ch; line-height: 1.6; columns: 2 44ch; column-gap: 4ch; }
 #help h2 { column-span: all; }
-.overlay h2 { font-size: 15px; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
+.overlay h2 { font-size: .9375rem; font-weight: 600; margin: 0 0 1em; color: var(--ink); }
 .overlay kbd { color: var(--accent); font-family: inherit; }
 #help .box > div, #help section > div { display: grid; grid-template-columns: 6.5em 1fr; }
 #help section { break-inside: avoid; }
-#help h3 { font-size: 12px; font-weight: 600; color: var(--soft); margin: 12px 0 2px; }
+#help h3 { font-size: .75rem; font-weight: 600; color: var(--soft); margin: 12px 0 2px; }
 .overlay .muted { color: var(--soft); }
+/* Finish screen: the tally, then one line per change or note, the way the agent will read them. */
+#overallSummary .tally { margin: -.4em 0 .8em; color: var(--soft); }
+#overallSummary .fins { font-size: .8438rem; line-height: 1.6; margin-bottom: 1.4em; }
+#overallSummary .fin { display: grid; grid-template-columns: 6.5em 1fr; gap: 0 1em; padding: 3px 0; }
+#overallSummary .v-declined { color: var(--ink); font-weight: 600; }
+#overallSummary .v-amended { color: var(--accent); }
+#overallSummary .v-spike { color: var(--spike); }
+#overallSummary .v-note { color: var(--soft); font-style: italic; }
+#overallSummary .warn { color: var(--warn); font-weight: 600; }
 .overlay .row { padding: 2px 8px; border-radius: 3px; cursor: pointer; display: flex; justify-content: space-between; gap: 2em; }
 .overlay .row.sel { background: var(--sel); }
-#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: 13px; color: var(--soft); opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; text-align: center; }
+#toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); font-size: .8125rem; color: var(--soft); background: var(--bg); padding: 4px 10px; opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 20; max-width: 90vw; text-align: center; }
 #toast.on { opacity: 1; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.st:focus, .overlay .box:focus { outline: none; } /* the current statement is already marked; the ring comes with polish */
+/* The end of a review: a receipt in the document's own type, then what comes next. */
+#done { position: fixed; inset: 0; z-index: 5; background: var(--bg); display: none; overflow-y: auto; padding: 22vh 24px 48px; opacity: 0; transition: opacity .6s cubic-bezier(.16, 1, .3, 1); }
+#done.on { display: block; }
+#done.in { opacity: 1; }
+#done .col { max-width: 60ch; margin: 0 auto; font-size: .9375rem; line-height: 1.9; }
+#done h1 { font-size: .9375rem; font-weight: 600; margin: 0; color: var(--ink); }
+#done .tally { margin: 0; color: var(--soft); }
+#done .strip { margin: 1.4em 0 1.8em; line-height: 1.5; letter-spacing: .18em; word-break: break-all; color: var(--soft); }
+#done .strip .approved { color: var(--ink); }
+#done .strip .amended { color: var(--accent); }
+#done .strip .spike { color: var(--spike); }
+#done .strip .pending { color: var(--faint); }
+#done .where { margin-bottom: .9em; }
+#done .where .p { color: var(--ink); overflow-wrap: anywhere; }
+#done .muted, #done #doneComment { color: var(--soft); }
+#done #doneNext { margin-top: 2.2em; }
+#done kbd { color: var(--accent); font-family: inherit; }
+#done .v-declined { color: var(--ink); font-weight: 600; }
+#done .v-amended { color: var(--accent); }
+#done .v-spike { color: var(--spike); }
+#done .warn { color: var(--warn); font-weight: 600; }
+body.done #bar, body.done #toast { display: none; }
+/* Reduced motion: state still changes, instantly. Dimming, toasts and the end page stop fading. */
+@media (prefers-reduced-motion: reduce) { #done, .ctx, .st, #toast { transition: none; } }
 #empty { display: none; text-align: center; color: var(--soft); padding-top: 40vh; }
 </style>
 <!--BOOT-->
 </head>
 <body class="focus">
-<div id="scroll" tabindex="0"><div id="doc"></div><div id="empty">Loading…</div></div>
+<main id="scroll" tabindex="0" aria-label="Review"><div id="doc" role="document" aria-roledescription="review stream"></div><div id="empty">Loading…</div></main>
 <div id="bar"></div>
-<div id="toast"></div>
-<div class="overlay" id="help"><div class="box">
-  <h2>Keys</h2>
+<div id="touch" role="toolbar" aria-label="Verdicts">
+  <button type="button" data-key="u" class="sm">Undo</button>
+  <button type="button" data-key="c" class="sm">Note</button>
+  <button type="button" data-key="s" class="sm">Spike</button>
+  <button type="button" data-key="Enter" data-shift="1" class="sm">Finish</button>
+  <button type="button" data-key="d" class="v">Decline</button>
+  <button type="button" data-key="e" class="v">Amend</button>
+  <button type="button" data-key="a" class="v primary">Approve</button>
+</div>
+<div id="done" aria-live="polite"><div class="col">
+  <h1 id="doneTitle"></h1>
+  <p id="doneTally" class="tally"></p>
+  <p id="doneStrip" class="strip" aria-hidden="true"></p>
+  <div id="doneWhere"></div>
+  <p id="doneComment"></p>
+  <p id="doneNext"></p>
+</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="sr" class="sr" aria-live="polite"></div>
+<div class="overlay" id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="box" tabindex="-1">
+  <h2 id="helpTitle">Keys</h2>
   <section>
   <h3>Move and select</h3>
   <div><kbd>J K</kbd><span>next, previous <span class="muted">(or arrows)</span></span></div>
@@ -132,8 +248,8 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   <section>
   <h3>Verdicts</h3>
   <div><kbd>A</kbd>approve</div>
-  <div><kbd>D</kbd><span>decline <span class="muted">then a reason, or Esc to skip it</span></span></div>
-  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves; in code ⇧Enter or ⌘/Ctrl+Enter; Esc cancels</span></span></div>
+  <div><kbd>D</kbd><span>decline <span class="muted">a reason if you like, Enter declines, Esc cancels</span></span></div>
+  <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves (in code ⌘/Ctrl+Enter); Esc cancels</span></span></div>
   <div><kbd>X</kbd>back to pending</div>
   <div><kbd>U</kbd>undo</div>
   </section>
@@ -150,27 +266,31 @@ input.reason { font-style: italic; font-size: 15px; color: var(--soft); }
   </section>
   <section>
   <h3>Narratives</h3>
-  <div><kbd>⇧A ⇧D</kbd>approve or decline the whole narrative</div>
+  <div><kbd>⇧A ⇧D</kbd><span>approve or decline the whole narrative <span class="muted">shows which first; Enter acts, Esc cancels</span></span></div>
   <div><kbd>G</kbd>narratives</div>
   </section>
   <section>
   <h3>View and finish</h3>
   <div><kbd>F</kbd>focus on or off</div>
-  <div><kbd>⇧Enter</kbd>finish the review</div>
+  <div><kbd>⇧Enter</kbd><span>finish <span class="muted">check the tally, then ⌘/Ctrl+Enter</span></span></div>
   <div><kbd>?</kbd>this help</div>
   </section>
 </div></div>
-<div class="overlay" id="overall"><div class="box">
-  <h2>Overall comment</h2>
-  <p class="muted" style="margin-top:-.6em">What should happen next with this document? Optional; the agent reads it first.</p>
-  <textarea id="overallText" class="edit" rows="5"></textarea>
-  <p class="muted" id="overallHint"></p></div></div>
-<div class="overlay" id="spikes"><div class="box">
-  <h2>Spikes</h2>
+<div class="overlay" id="overall" role="dialog" aria-modal="true" aria-labelledby="overallTitle"><div class="box" tabindex="-1">
+  <h2 id="overallTitle">Overall comment</h2>
+  <div id="overallSummary"></div>
+  <p class="muted" id="overallLead">What should happen next with this document? Optional; the agent reads it first.</p>
+  <textarea id="overallText" class="edit" rows="5" aria-labelledby="overallLead" aria-describedby="overallHint"></textarea>
+  <p class="muted" id="overallHint"></p>
+  <div class="acts"><button type="button" id="overallBack"></button><button type="button" id="overallOk" class="ok"></button></div></div></div>
+<div class="overlay" id="spikes" role="dialog" aria-modal="true" aria-labelledby="spikesTitle"><div class="box" tabindex="-1">
+  <h2 id="spikesTitle">Spikes</h2>
   <div id="spikeList"></div>
-  <p class="muted" id="spikeHint">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p></div></div>
-<div class="overlay" id="narr"><div class="box"><h2>Narratives</h2><div id="narrList"></div>
-  <p class="muted">↑ ↓ to choose, Enter to jump, Esc to close</p></div></div>
+  <p class="muted" id="spikeHint">↑ ↓ choose · Enter go to the statement · <span id="spikeP">P copy research brief</span> · A approve · D decline · E amend · X drop the spike · Esc close</p>
+  <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-key="Enter">Go to it</button><button type="button" data-key="p" id="spikePBtn">Copy brief</button><button type="button" data-key="x">Drop</button><button type="button" data-key="d">Decline</button><button type="button" data-key="a" class="ok">Approve</button></div></div></div>
+<div class="overlay" id="narr" role="dialog" aria-modal="true" aria-labelledby="narrTitle"><div class="box" tabindex="-1"><h2 id="narrTitle">Narratives</h2><div id="narrList"></div>
+  <p class="muted keyline">↑ ↓ to choose, Enter to jump, Esc to close</p>
+  <div class="acts wrap"><button type="button" data-key="Escape">Close</button><button type="button" data-narr="D">Decline all</button><button type="button" data-narr="A">Approve all</button><button type="button" data-key="Enter" class="ok">Go to it</button></div></div></div>
 <script>/*APP*/</script>
 </body>
 </html>

@@ -8,6 +8,14 @@ import { APP_VERSION } from "../name.js";
 import { segment } from "./segment.js";
 import { renderCritic, rejectAll, hasCriticMarkup, acceptAll } from "./critic.js";
 import { summarize, outcomeOf, exitCodeOf, newLedgerHeader, ledgerPathFor, } from "./ledger.js";
+/** Thrown when a change was made against an older version of a statement. The message starts with CONFLICT. */
+export const CONFLICT = "Changed in another tab or window";
+export class ConflictError extends Error {
+    constructor(n) {
+        super(`${CONFLICT}: ${n} statement${n === 1 ? "" : "s"} no longer match what this page showed`);
+    }
+}
+const norm = (t) => t?.trim() || "";
 function atomicWrite(path, data) {
     const tmp = `${path}.tmp-${process.pid}`;
     writeFileSync(tmp, data);
@@ -129,8 +137,16 @@ export class ReviewSession {
         this.finishListeners.push(fn);
     }
     /** Record a verdict for one or more statements. Pending clears a verdict (undo). */
-    decide(ids, verdict, amendment, reason) {
+    decide(ids, verdict, amendment, reason, expect) {
         const known = new Set(this.seg.statements.map((s) => s.id));
+        if (expect) {
+            // Refuse the whole change if another tab or window changed any of these statements first.
+            // A statement that already holds the new value passes: a retried save whose answer got lost.
+            const target = { verdict, amendment: verdict === "amended" ? amendment : undefined, reason: verdict === "pending" ? undefined : reason };
+            const stale = ids.filter((id, i) => known.has(id) && expect[i] && !this.holds(id, expect[i]) && !this.holds(id, target));
+            if (stale.length)
+                throw new ConflictError(stale.length);
+        }
         // An earlier-revision spike can only be dropped: its statement is no longer in the document.
         const old = ids.filter((id) => !known.has(id) && this.earlier.some((e) => e.id === id));
         if (old.length) {
@@ -162,6 +178,11 @@ export class ReviewSession {
         this.finished = false;
         this.saveLedger();
         this.listeners.forEach((f) => f(this));
+    }
+    holds(id, e) {
+        const d = this.decisions[id];
+        const v = d?.verdict ?? "pending";
+        return v === e.verdict && (v !== "amended" || norm(d?.amendment) === norm(e.amendment)) && norm(d?.reason) === norm(e.reason);
     }
     /** Research for a spike, from an agent or a person. The spike stays open until the person decides. */
     addFindings(id, text, by = "agent") {
@@ -202,9 +223,12 @@ export class ReviewSession {
         this.saveLedger();
     }
     /** A note on a statement; empty text removes it. */
-    comment(id, text) {
+    comment(id, text, expect) {
         if (!this.seg.statements.some((s) => s.id === id))
             throw new Error(`Unknown statement id: ${id}`);
+        const now = this.comments[id] ?? "";
+        if (expect !== undefined && now !== norm(expect) && now !== norm(text))
+            throw new ConflictError(1);
         if (text.trim())
             this.comments[id] = text.trim();
         else
@@ -339,6 +363,7 @@ export class ReviewSession {
             sessionId: this.id,
             file: basename(this.path),
             path: this.path,
+            ledgerPath: this.ledgerPath,
             finished: this.finished,
             cursor: this.cursor,
             comment: this.docComment,

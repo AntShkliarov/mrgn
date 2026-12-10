@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { APP_NAME, APP_VERSION } from "./name.js";
 import { ReviewSession, readResult, finalizeFile } from "./core/session.js";
 import { segment } from "./core/segment.js";
@@ -213,6 +213,11 @@ async function runQueue(args) {
     };
     http.queueProvider = provider;
     http.queueInfo = () => ({ position: results.length + 1, total: results.length + pendingCount() });
+    // The loop opens the next document as soon as one finishes, so "waiting" includes the one in review.
+    http.queuePeek = (done) => {
+        const waiting = readQueue().filter((i) => (i.status === "queued" || i.status === "in_review") && resolve(i.path) !== done);
+        return waiting[0] ? { file: basename(waiting[0].path), waiting: waiting.length } : undefined;
+    };
     http.watch = watch;
     await http.start();
     if (!provider() && !watch) {
