@@ -11,6 +11,8 @@
   --bg: #f7f7f4; --ink: #1d1d1b; --soft: #6f6f6a; --faint: #b9b9b2; --accent: #1673a6;
   --decline: #8f8f89; --sel: rgba(31,142,201,.08); --spike: #94600f; --warn: #b8382c;
   --font: "iA Writer Duo S", "iA Writer Duo V", "iA Writer Mono S", "IBM Plex Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Code and diagrams: strictly one width per character (Duo widens m, w, M, W), and fonts with box-drawing glyphs before the system fallback. */
+  --mono: "iA Writer Mono S", "iA Writer Mono V", "SF Mono", "JetBrains Mono", "IBM Plex Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", ui-monospace, monospace;
   --dim: .26;
 }
 :root[data-theme="dark"] {
@@ -57,7 +59,11 @@ table.md thead th { font-weight: 600; color: color-mix(in srgb, var(--ink) var(-
 tr.st.declined { color: color-mix(in srgb, var(--decline) var(--k), var(--bg)); }
 tr.st.cur { background: var(--sel); }
 tr.st.amended { text-decoration: none; }
-.st.code { display: inline-block; width: 100%; font-size: .9375rem; line-height: 1.6; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
+/* A code block keeps its lines: no wrapping (a long line scrolls sideways), no ligatures, a strict monospace,
+   and a line height tight enough that box-drawing lines meet. */
+.st.code, textarea.edit.code { font-family: var(--mono); font-size: .9375rem; line-height: 1.4; font-variant-ligatures: none; font-kerning: none; white-space: pre; overflow-wrap: normal; tab-size: 4; }
+.st.code { display: inline-block; width: calc(100% + 20px); overflow-x: auto; vertical-align: top; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
+textarea.edit.code { overflow-x: auto; padding: 6px 10px; }
 .st.code.cur { background: var(--sel); }
 .st .note { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); font-style: italic; text-decoration: none; }
 .st .note .t { display: none; }
