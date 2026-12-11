@@ -341,7 +341,7 @@ test("mrgn install: MCP server, skill and plan hook for each harness, once; unin
   assert.deepEqual(Object.keys(json(".cursor", "mcp.json").mcpServers), ["other", "mrgn"]);
   assert.equal(json(".copilot", "mcp-config.json").mcpServers.mrgn.type, "local");
   const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
-  assert.match(toml, /\[mcp_servers\.other\][\s\S]*\[mcp_servers\.mrgn\]\ncommand = "npx"\nargs = \["-y", "@mrgn\/cli", "mcp"\]/);
+  assert.match(toml, /\[mcp_servers\.other\][\s\S]*\[mcp_servers\.mrgn\]\ncommand = "npx"\nargs = \["-y", "@mrgn\/cli@latest", "mcp"\]/);
   assert.equal(json(".codex", "hooks.json").hooks.Stop[0].hooks[0].command, "mrgn hook codex");
   assert.equal(json(".copilot", "hooks", "mrgn.json").hooks.preToolUse[0].bash, "mrgn hook copilot");
   assert.equal(json(".cursor", "hooks.json").hooks.preToolUse[0].command, "mrgn hook cursor");
@@ -349,6 +349,14 @@ test("mrgn install: MCP server, skill and plan hook for each harness, once; unin
 
   r = await run(["install", "codex"]);
   assert.match(r.err, /already in/);
+
+  // An entry from an older mrgn (bare @mrgn/cli, which npx keeps cached) is brought up to date.
+  const cm = json(".cursor", "mcp.json");
+  cm.mcpServers.mrgn.args = ["-y", "@mrgn/cli", "mcp"];
+  writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify(cm));
+  r = await run(["install", "cursor", "--no-hook", "--no-skill"]);
+  assert.match(r.err, /MCP server\s+updated in/);
+  assert.deepEqual(json(".cursor", "mcp.json").mcpServers.mrgn.args, ["-y", "@mrgn/cli@latest", "mcp"]);
   assert.equal(readFileSync(join(home, ".codex", "config.toml"), "utf8"), toml);
 
   // A project: Claude Code and VS Code by name, without the hook.

@@ -8,7 +8,7 @@ import { segment } from "./core/segment.js";
 import { readFileSync } from "node:fs";
 import { ReviewHttp, openBrowser, uiHtml } from "./http.js";
 import { enqueue, readQueue, pendingCount } from "./core/queue.js";
-import { findLive, reachable, waitForResult, versionWarning } from "./core/live.js";
+import { findLive, reachable, waitForResult, versionWarning, servedByOlder, releaseLive, announceMove, type LiveReview } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 
 const UI_URI = `ui://${APP_NAME}/review.html`;
@@ -31,6 +31,11 @@ function text(t: string, structured?: Record<string, unknown>) {
 
 export async function runMcp(): Promise<void> {
   const http = new ReviewHttp();
+  // A newer mrgn took one of these reviews over: forget it here, so the next call joins it there.
+  http.onRelease = (s) => {
+    if (byPath.get(s.path) === s) byPath.delete(s.path);
+    byId.delete(s.id);
+  };
   const byPath = new Map<string, ReviewSession>();
   const byId = new Map<string, ReviewSession>();
   const server = new McpServer({ name: APP_NAME, version: APP_VERSION }, { instructions: INSTRUCTIONS });
@@ -95,10 +100,13 @@ export async function runMcp(): Promise<void> {
     async ({ path, narratives, fresh, open_browser }) => {
       const abs = resolve(path);
       let s = byPath.get(abs);
+      let takenFrom: LiveReview | undefined;
       if (!s || s.finished) {
-        // Already open elsewhere (the CLI, the queue, another agent's server)? Join that review.
+        // Already open elsewhere (the CLI, the queue, another agent's server)? Join that review,
+        // or take it over when that process runs older mrgn code.
         const rec = findLive(abs);
-        if (rec && (await reachable(rec))) {
+        if (rec && (await reachable(rec)) && servedByOlder(rec) && (await releaseLive(rec))) takenFrom = rec;
+        else if (rec && (await reachable(rec))) {
           if (fresh) throw new Error(`${abs} is open for review at ${rec.url}. Ask the person to finish or close it before starting over.`);
           remote.set(rec.sessionId, rec.api);
           const st = await call(rec.sessionId, "state");
@@ -129,6 +137,7 @@ export async function runMcp(): Promise<void> {
       await http.start();
       http.add(s);
       const url = http.url(s);
+      if (takenFrom) await announceMove(takenFrom, url);
       const inline = clientHasUi();
       if (open_browser ?? !inline) openBrowser(url);
       const sum = s.summary();

@@ -61,6 +61,11 @@ export class ReviewHttp {
     /** Queue page keeps polling for new documents instead of saying it is done. */
     watch = false;
     queueIds = new Set();
+    /** Sessions handed over to another process, with the address their page moved to. */
+    moved = new Map();
+    released = new Set();
+    /** Called when another (newer) mrgn takes a session over; the owner stops waiting on it. */
+    onRelease;
     constructor(host = "127.0.0.1", wantedPort = 0) {
         this.host = host;
         this.wantedPort = wantedPort;
@@ -130,17 +135,43 @@ export class ReviewHttp {
         const page = /^\/s\/([a-f0-9]+)\/?$/.exec(u.pathname);
         if (page && req.method === "GET") {
             const s = this.sessions.get(page[1]);
+            const to = this.moved.get(page[1]);
+            if (!s && to) {
+                res.writeHead(302, { location: to, "cache-control": "no-store" });
+                return void res.end();
+            }
             if (!s)
                 return send(res, 404, "Review session not found. It may have ended.", "text/plain");
             const boot = `<script>window.__MRGN_BOOT__=${JSON.stringify({ api: `/api/s/${s.id}`, queue: this.queueIds.has(s.id) ? this.queueInfo?.() ?? true : undefined })}</script>`;
             return send(res, 200, uiWebHtml().replace("<!--BOOT-->", boot), "text/html; charset=utf-8");
         }
-        const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish|cursor|comment)$/.exec(u.pathname);
+        const api = /^\/api\/s\/([a-f0-9]+)\/(state|decide|finish|cursor|comment|release|moved)$/.exec(u.pathname);
         if (!api)
             return send(res, 404, { error: "Not found" });
+        if (api[2] === "moved" && req.method === "POST") {
+            // The process that took this review over says where it lives now, so open tabs can follow it.
+            if (!this.released.has(api[1]))
+                return send(res, 404, { error: "Session not found" });
+            const b = await body(req);
+            if (typeof b.url === "string" && /^http:\/\/127\.0\.0\.1:\d+\/s\/[a-f0-9]+$/.test(b.url))
+                this.moved.set(api[1], b.url);
+            return send(res, 200, { ok: true });
+        }
+        const movedTo = this.moved.get(api[1]);
+        if (movedTo)
+            return send(res, 410, { error: "This review moved to a newer mrgn", movedTo });
         const s = this.sessions.get(api[1]);
         if (!s)
             return send(res, 404, { error: "Session not found" });
+        if (api[2] === "release" && req.method === "POST") {
+            // Another mrgn takes this review over (it runs newer code). Stop serving it here; verdicts are
+            // all in the ledger, so the new process picks up where this one left off.
+            this.remove(s);
+            this.released.add(s.id);
+            send(res, 200, { ok: true, released: true });
+            this.onRelease?.(s);
+            return;
+        }
         if (api[2] === "state")
             return send(res, 200, s.uiState());
         if (req.method !== "POST")

@@ -306,3 +306,54 @@ test("joining a review served by an older mrgn warns that it runs older code", a
   await fetch((await first.url).replace("/s/", "/api/s/") + "/finish", { method: "POST", body: "{}" });
   await first.done;
 });
+
+test("a newer mrgn takes over a review served by older code: verdicts kept, old tab follows, old CLI gets the result", async () => {
+  const dir = tmp();
+  const f = join(dir, "doc.md");
+  writeFileSync(f, "# T\n\nAlpha is true. Beta is false.\n");
+  const env = { ...process.env, MRGN_HOME: join(dir, "home") };
+  const start = () => {
+    const p = spawn(process.execPath, [cli, f, "--no-open"], { env });
+    let out = "";
+    let err = "";
+    p.stdout.on("data", (d) => (out += d));
+    const url = new Promise((res) =>
+      p.stderr.on("data", (d) => {
+        err += d;
+        const m = /(http:\/\/127\.0\.0\.1:\d+\/s\/\S+)/.exec(err);
+        if (m) res(m[1]);
+      }),
+    );
+    const done = new Promise((res) => p.on("exit", (code) => res({ code, out, err })));
+    return { url, done, err: () => err };
+  };
+  const a = start();
+  const oldPage = await a.url;
+  const oldApi = oldPage.replace("/s/", "/api/s/");
+  let st = await api(oldApi, "/state");
+  await api(oldApi, "/decide", { ids: [st.statements[0].id], verdict: "approved" });
+  // Pretend the first process runs an older mrgn.
+  const { readdirSync } = await import("node:fs");
+  const liveDir = join(dir, "home", "live");
+  const rec = join(liveDir, readdirSync(liveDir).find((x) => x.endsWith(".json")));
+  writeFileSync(rec, JSON.stringify({ ...JSON.parse(readFileSync(rec, "utf8")), version: "0.5.1" }));
+
+  const b = start();
+  const newPage = await b.url;
+  assert.notEqual(newPage, oldPage);
+  assert.match(b.err(), /took over the review from process/);
+  const newApi = newPage.replace("/s/", "/api/s/");
+  st = await api(newApi, "/state");
+  assert.equal(st.statements[0].verdict, "approved");
+  // The old tab is sent to the new address.
+  const moved = await fetch(oldApi + "/state");
+  assert.equal(moved.status, 410);
+  assert.equal((await moved.json()).movedTo, newPage);
+  await api(newApi, "/decide", { ids: [st.statements[1].id], verdict: "declined", reason: "no" });
+  await api(newApi, "/finish", {});
+  const [ra, rb] = await Promise.all([a.done, b.done]);
+  assert.equal(rb.code, 1);
+  assert.equal(ra.code, 1, ra.err);
+  assert.match(ra.err, /took this review over/);
+  assert.equal(JSON.parse(ra.out).outcome, "changes_requested");
+});
