@@ -34,12 +34,38 @@ Your verdicts go into the Markdown as [CriticMarkup](https://criticmarkup.com), 
 
 You need [Node.js 20](https://nodejs.org) or newer.
 
+**1. Install mrgn**
+
 ```sh
 npm i -g @mrgn/cli
+```
+
+**2. Connect your agents**
+
+```sh
+mrgn install
+```
+
+This finds the agents on your machine and gives each one the MCP server, the skill and plan review. Name them to pick: `mrgn install cursor codex`. Restart the agents afterwards.
+
+| Harness | `mrgn install …` | MCP server | Skill | Plan review |
+|---|---|---|---|---|
+| Claude Code | `claude` | `~/.claude.json` | `~/.claude/skills/` | `ExitPlanMode` |
+| Cursor | `cursor` | `~/.cursor/mcp.json` | `~/.agents/skills/` | the plan tool |
+| Codex | `codex` | `~/.codex/config.toml` | `~/.agents/skills/` | plan mode's `<proposed_plan>` |
+| Copilot CLI | `copilot` | `~/.copilot/mcp-config.json` | `~/.agents/skills/` | `exit_plan_mode` |
+| Copilot in VS Code | `vscode` | your profile's `mcp.json` | `~/.agents/skills/` | |
+| Any other agent that reads `.agents/skills` | `agents` | | `~/.agents/skills/` | |
+
+`--project` writes the project's own files instead (`.mcp.json`, `.cursor/`, `.codex/`, `.github/`, `.vscode/`, `.agents/skills/`), so everyone who clones the repository gets mrgn. `--no-hook`, `--no-mcp` and `--no-skill` leave a part out, `--dry-run` shows what would change, and `mrgn uninstall` takes it all out again. Every file keeps what was already in it, and running the command twice changes nothing.
+
+**3. Review**
+
+```sh
 mrgn your-document.md
 ```
 
-A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. To update later: `npm i -g @mrgn/cli@latest`.
+A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. Or ask your agent: *"Write the launch plan, then send it to mrgn for my review."* To update later: `npm i -g @mrgn/cli@latest`, then `mrgn install` again for the latest skill.
 
 ## Reviewing
 
@@ -179,16 +205,18 @@ mrgn finalize launch-plan.md --out launch-plan.clean.md
 
 Each verdict is saved the moment you make it (to the ledger and to a backup in `~/.mrgn/cache/`). Close the tab or stop mrgn halfway, run it again, and you are back on the same statement with your verdicts in place. The document itself only changes when you finish. Edit the document and review again: unchanged sentences keep their verdicts, new ones come up as pending. `--fresh` starts over.
 
-## Plan review in Claude Code and Cursor
+## Plan review in your coding agent
 
-Your coding agent writes a plan before it touches the code. The hook opens that plan in mrgn, and the agent waits for your verdicts.
+Your coding agent writes a plan before it touches the code. The hook opens that plan in mrgn, and the agent waits for your verdicts. `mrgn install` adds it; to add only the hook:
 
 ```sh
-mrgn hook install claude     # Claude Code: adds a hook to ~/.claude/settings.json
-mrgn hook install cursor     # Cursor: adds a hook to ~/.cursor/hooks.json
+mrgn hook install claude     # Claude Code: ~/.claude/settings.json
+mrgn hook install cursor     # Cursor: ~/.cursor/hooks.json
+mrgn hook install codex      # Codex: ~/.codex/hooks.json
+mrgn hook install copilot    # Copilot CLI: ~/.copilot/hooks/mrgn.json
 ```
 
-Add `--project` to write the project's own settings instead (`.claude/settings.json`, `.cursor/hooks.json`), and restart the agent. `mrgn hook uninstall <agent>` takes the hook out again.
+Add `--project` to write the project's own settings instead (`.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.github/hooks/mrgn.json`), and restart the agent. `mrgn hook uninstall <agent>` takes the hook out again.
 
 - **Approve every statement** and the agent goes ahead with the plan.
 - **Decline, amend or spike anything** and the plan goes back to the agent with your verdicts: what to remove, the text to use instead, the questions to answer, and your overall comment first.
@@ -200,7 +228,14 @@ When the agent sends the revised plan, it opens as round 2. Statements it kept w
   <img src="docs/media/plan-round2.gif" alt="Round 2 of a plan review: the list of last round's feedback, then a decline the agent ignored, declined again" width="880">
 </p>
 
-In Claude Code the hook answers the `ExitPlanMode` permission request; `mrgn hook install claude --then acceptEdits` also switches to accept-edits mode after you approve. In Cursor it answers the `preToolUse` call for the plan tool. Each agent session keeps its plan in `~/.mrgn/plans/`, with the ledger beside it.
+Where the hook sits in each agent:
+
+- **Claude Code** answers the `ExitPlanMode` permission request. `mrgn hook install claude --then acceptEdits` also switches to accept-edits mode after you approve.
+- **Cursor** answers the `preToolUse` call for the plan tool.
+- **Codex** has no plan tool: plan mode ends its turn with the plan in a `<proposed_plan>` block. The `Stop` hook reviews that block. Approve and the turn ends as usual; anything else continues the turn with your verdicts as the next prompt. Codex asks you to trust a new hook once, with `/hooks`.
+- **Copilot CLI** answers the `preToolUse` call for `exit_plan_mode` and reviews the `plan.md` that Copilot wrote for the session.
+
+Each agent session keeps its plan in `~/.mrgn/plans/`, with the ledger beside it. If a hook seems to do nothing, `~/.mrgn/plans/last-<agent>-hook.json` holds the last call the agent sent.
 
 ## The review queue
 
@@ -223,13 +258,13 @@ Agents can use mrgn through the MCP server, the command line or the skill. All t
 
 ### MCP server
 
-Claude Code:
+`mrgn install` adds it to every agent it finds (see [Quick start](#quick-start)). By hand, for Claude Code:
 
 ```sh
 claude mcp add mrgn -- npx -y @mrgn/cli mcp
 ```
 
-Claude Desktop, Cursor, VS Code and other MCP hosts:
+Claude Desktop, Cursor and most other MCP hosts:
 
 ```json
 {
@@ -238,6 +273,16 @@ Claude Desktop, Cursor, VS Code and other MCP hosts:
   }
 }
 ```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.mrgn]
+command = "npx"
+args = ["-y", "@mrgn/cli", "mcp"]
+```
+
+VS Code uses `"servers"` instead of `"mcpServers"`, with `"type": "stdio"`.
 
 | Tool | What it does |
 |---|---|
@@ -277,11 +322,7 @@ Open reviews are recorded in `~/.mrgn/live/` with their URL and process. A recor
 
 ### Skill
 
-[`skill/mrgn/SKILL.md`](skill/mrgn/SKILL.md) teaches an agent when to ask for a review, how to tag narratives, and how to apply your verdicts. For Claude Code:
-
-```sh
-mkdir -p ~/.claude/skills && cp -r "$(npm root -g)/@mrgn/cli/skill/mrgn" ~/.claude/skills/
-```
+[`skill/mrgn/SKILL.md`](skill/mrgn/SKILL.md) teaches an agent when to ask for a review, how to tag narratives, and how to apply your verdicts. `mrgn install` copies it to `~/.claude/skills/mrgn` for Claude Code and to `~/.agents/skills/mrgn`, the shared [Agent Skills](https://agentskills.io) folder that Cursor, Codex, Copilot and other agents read. `mrgn install agents` writes only the shared copy.
 
 Then ask: *"Write the launch plan, then send it to mrgn for my review."*
 

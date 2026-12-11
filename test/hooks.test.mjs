@@ -240,6 +240,140 @@ test("hook install adds the hook once, keeps other settings, and uninstall takes
   assert.equal(r.code, 3);
 });
 
+test("Codex hook: a <proposed_plan> at Stop is reviewed; changes continue the turn, approval lets it end", async () => {
+  const home = tmp();
+  const input = (plan, extra = {}) => ({
+    session_id: "codex-1",
+    cwd: "/work/api",
+    hook_event_name: "Stop",
+    permission_mode: "plan",
+    stop_hook_active: false,
+    last_assistant_message: `Here is the plan.\n\n<proposed_plan>\n${plan}\n</proposed_plan>`,
+    ...extra,
+  });
+  let h = hook("codex", input(PLAN1), home);
+  let base = await h.url;
+  let st = await api(base, "/state");
+  assert.match(st.file, /^api-codex-/);
+  await api(base, "/decide", { ids: st.statements.map((s) => s.id), verdict: "approved" });
+  await api(base, "/decide", { ids: [find(st, "Friday")], verdict: "declined", reason: "no Friday deploys" });
+  await api(base, "/finish", {});
+  let r = await h.done;
+  const out = JSON.parse(r.out);
+  assert.equal(out.decision, "block");
+  assert.match(out.reason, /proposed_plan/);
+  assert.match(out.reason, /no Friday deploys/);
+
+  h = hook("codex", input(PLAN1.replace(" Ship it to every customer on Friday.", ""), { stop_hook_active: true }), home);
+  base = await h.url;
+  st = await api(base, "/state");
+  assert.equal(st.round.n, 2);
+  await api(base, "/finish", {});
+  r = await h.done;
+  assert.equal(r.out, "");
+
+  // A turn that ends without a plan is left alone.
+  r = await hook("codex", { session_id: "x", hook_event_name: "Stop", permission_mode: "default", last_assistant_message: "Done, tests pass." }, home).done;
+  assert.equal(r.code, 0);
+  assert.equal(r.out, "");
+});
+
+test("Copilot CLI hook: exit_plan_mode reviews the session's plan.md; deny carries the verdicts", async () => {
+  const home = tmp();
+  const copilotHome = tmp();
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(join(copilotHome, "session-state", "cp-7"), { recursive: true });
+  writeFileSync(join(copilotHome, "session-state", "cp-7", "plan.md"), PLAN1);
+  const run = (input) => {
+    const p = spawn(process.execPath, [cli, "hook", "copilot", "--no-open"], { env: { ...process.env, MRGN_HOME: home, COPILOT_HOME: copilotHome } });
+    let out = "";
+    let err = "";
+    p.stdout.on("data", (d) => (out += d));
+    const url = new Promise((res) =>
+      p.stderr.on("data", (d) => {
+        err += d;
+        const m = /(http:\/\/127\.0\.0\.1:\d+\/\S+)/.exec(err);
+        if (m) res(m[1].replace("/s/", "/api/s/"));
+      }),
+    );
+    const done = new Promise((res) => p.on("exit", (code) => res({ code, out: out.trim(), err })));
+    p.stdin.end(JSON.stringify(input));
+    return { url, done };
+  };
+  const h = run({ sessionId: "cp-7", cwd: "/work/web", toolName: "exit_plan_mode", toolArgs: JSON.stringify({ summary: "Rate limiting" }) });
+  const base = await h.url;
+  const st = await api(base, "/state");
+  assert.match(st.file, /^web-copilot-/);
+  assert.ok(st.statements.some((s) => s.raw.includes("Friday")));
+  await api(base, "/decide", { ids: st.statements.map((s) => s.id), verdict: "approved" });
+  await api(base, "/decide", { ids: [find(st, "Friday")], verdict: "amended", amendment: "Roll out to 5% first." });
+  await api(base, "/finish", {});
+  const out = JSON.parse((await h.done).out);
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(out.permissionDecisionReason, /exit_plan_mode again/);
+  assert.match(out.permissionDecisionReason, /Roll out to 5% first/);
+
+  // Every other tool call passes with no output.
+  const r = await run({ sessionId: "cp-7", toolName: "bash", toolArgs: { command: "ls" } }).done;
+  assert.equal(r.out, "");
+});
+
+test("mrgn install: MCP server, skill and plan hook for each harness, once; uninstall takes them out", async () => {
+  const home = tmp();
+  const { mkdirSync } = await import("node:fs");
+  for (const d of [".cursor", ".codex", ".copilot"]) mkdirSync(join(home, d));
+  writeFileSync(join(home, ".codex", "config.toml"), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "x"\n');
+  writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { other: { command: "y" } } }));
+  const run = (args) =>
+    new Promise((res) => {
+      const env = { ...process.env, HOME: home, USERPROFILE: home, MRGN_HOME: tmp(), XDG_CONFIG_HOME: join(home, ".config") };
+      delete env.CODEX_HOME;
+      delete env.COPILOT_HOME;
+      const p = spawn(process.execPath, [cli, ...args], { env });
+      let err = "";
+      p.stderr.on("data", (d) => (err += d));
+      p.on("exit", (code) => res({ code, err }));
+    });
+  let r = await run(["install"]);
+  assert.equal(r.code, 0, r.err);
+  assert.doesNotMatch(r.err, /Claude Code|VS Code/); // not on this machine
+  const json = (...p) => JSON.parse(readFileSync(join(home, ...p), "utf8"));
+  assert.deepEqual(Object.keys(json(".cursor", "mcp.json").mcpServers), ["other", "mrgn"]);
+  assert.equal(json(".copilot", "mcp-config.json").mcpServers.mrgn.type, "local");
+  const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
+  assert.match(toml, /\[mcp_servers\.other\][\s\S]*\[mcp_servers\.mrgn\]\ncommand = "npx"\nargs = \["-y", "@mrgn\/cli", "mcp"\]/);
+  assert.equal(json(".codex", "hooks.json").hooks.Stop[0].hooks[0].command, "mrgn hook codex");
+  assert.equal(json(".copilot", "hooks", "mrgn.json").hooks.preToolUse[0].bash, "mrgn hook copilot");
+  assert.equal(json(".cursor", "hooks.json").hooks.preToolUse[0].command, "mrgn hook cursor");
+  assert.match(readFileSync(join(home, ".agents", "skills", "mrgn", "SKILL.md"), "utf8"), /^name: mrgn$/m);
+
+  r = await run(["install", "codex"]);
+  assert.match(r.err, /already in/);
+  assert.equal(readFileSync(join(home, ".codex", "config.toml"), "utf8"), toml);
+
+  // A project: Claude Code and VS Code by name, without the hook.
+  const proj = tmp();
+  r = await run(["install", "claude", "vscode", "--project", proj, "--no-hook"]);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(JSON.parse(readFileSync(join(proj, ".mcp.json"), "utf8")).mcpServers.mrgn.command, "npx");
+  assert.equal(JSON.parse(readFileSync(join(proj, ".vscode", "mcp.json"), "utf8")).servers.mrgn.type, "stdio");
+  assert.ok(existsSync(join(proj, ".claude", "skills", "mrgn", "SKILL.md")));
+  assert.ok(existsSync(join(proj, ".agents", "skills", "mrgn", "SKILL.md")));
+  assert.ok(!existsSync(join(proj, ".claude", "settings.json")));
+
+  r = await run(["uninstall"]);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(Object.keys(json(".cursor", "mcp.json").mcpServers), ["other"]);
+  assert.doesNotMatch(readFileSync(join(home, ".codex", "config.toml"), "utf8"), /mrgn/);
+  assert.match(readFileSync(join(home, ".codex", "config.toml"), "utf8"), /\[mcp_servers\.other\]/);
+  assert.ok(!existsSync(join(home, ".copilot", "hooks", "mrgn.json")));
+  assert.ok(!existsSync(join(home, ".agents", "skills", "mrgn")));
+
+  r = await run(["install", "windsurf"]);
+  assert.equal(r.code, 3);
+  assert.match(r.err, /Unknown harness/);
+});
+
 test("compareRounds: honoured, ignored and rewritten feedback", () => {
   const prior = [
     { id: "a", text: "Keep the cache.", verdict: "approved" },
