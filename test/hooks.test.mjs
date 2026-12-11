@@ -368,6 +368,10 @@ test("mrgn install: MCP server, skill and plan hook for each harness, once; unin
   assert.match(readFileSync(join(home, ".codex", "config.toml"), "utf8"), /\[mcp_servers\.other\]/);
   assert.ok(!existsSync(join(home, ".copilot", "hooks", "mrgn.json")));
   assert.ok(!existsSync(join(home, ".agents", "skills", "mrgn")));
+  // Files mrgn created and left empty go; files with other settings stay.
+  assert.ok(!existsSync(join(home, ".copilot", "mcp-config.json")));
+  assert.ok(!existsSync(join(home, ".codex", "hooks.json")));
+  assert.ok(!existsSync(join(home, ".cursor", "hooks.json")));
 
   r = await run(["install", "windsurf"]);
   assert.equal(r.code, 3);

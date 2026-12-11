@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Agent, codexHome, copilotHome, hookCommand, hookSettingsPath, installHook, uninstallHook } from "./hooks.js";
+import { type Agent, isEmptyConfig, codexHome, copilotHome, hookCommand, hookSettingsPath, installHook, uninstallHook } from "./hooks.js";
 
 /**
  * One command to set mrgn up in an agent harness: the MCP server, the skill, and (where the harness
@@ -147,13 +147,14 @@ function uninstallMcp(h: Harness, o: InstallOptions): Step | undefined {
   if (t.format === "toml") {
     const text = readFileSync(t.path, "utf8");
     if (!TOML_HEADER.test(text)) return { harness: h, part: "mcp", path: t.path, changed: false };
-    if (!o.dryRun) writeFileSync(t.path, tomlWithout(text));
+    const rest = tomlWithout(text);
+    if (!o.dryRun) rest.trim() ? writeFileSync(t.path, rest) : rmSync(t.path);
     return { harness: h, part: "mcp", path: t.path, changed: true };
   }
   const cfg = readJson(t.path);
   if (!cfg[t.key!]?.mrgn) return { harness: h, part: "mcp", path: t.path, changed: false };
   delete cfg[t.key!].mrgn;
-  if (!o.dryRun) writeFileSync(t.path, JSON.stringify(cfg, null, 2) + "\n");
+  if (!o.dryRun) isEmptyConfig(cfg) ? rmSync(t.path) : writeFileSync(t.path, JSON.stringify(cfg, null, 2) + "\n");
   return { harness: h, part: "mcp", path: t.path, changed: true };
 }
 

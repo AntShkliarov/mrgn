@@ -245,6 +245,11 @@ export function hookCommand(agent: Agent, extra = ""): string {
   return `${viaNpx ? "npx -y @mrgn/cli" : "mrgn"} hook ${agent}${extra ? ` ${extra}` : ""}`;
 }
 
+/** Nothing but a version number and empty lists or tables: the file holds no settings any more. */
+export function isEmptyConfig(cfg: any): boolean {
+  return Object.entries(cfg ?? {}).every(([k, v]) => k === "version" || (v !== null && typeof v === "object" && Object.keys(v).length === 0));
+}
+
 /** Add the hook to the agent's settings, keeping everything else. Running it twice changes nothing. */
 export function installHook(agent: Agent, opts: { project?: string; command?: string } = {}): { path: string; changed: boolean } {
   const path = hookSettingsPath(agent, opts.project);
@@ -275,8 +280,9 @@ export function uninstallHook(agent: Agent, opts: { project?: string } = {}): { 
   if (!changed) return { path, changed };
   if (kept.length) cfg.hooks[event] = kept;
   else delete cfg.hooks[event];
-  // Copilot's file is mrgn's own: when nothing else is left in it, it goes.
-  if (agent === "copilot" && !Object.keys(cfg.hooks).length) rmSync(path);
+  if (!Object.keys(cfg.hooks).length) delete cfg.hooks;
+  // A file left with nothing in it (mrgn's own, or one it created) goes.
+  if (isEmptyConfig(cfg)) rmSync(path);
   else writeFileSync(path, JSON.stringify(cfg, null, 2) + "\n");
   return { path, changed };
 }

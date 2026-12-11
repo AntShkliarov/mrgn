@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { codexHome, copilotHome, hookCommand, hookSettingsPath, installHook, uninstallHook } from "./hooks.js";
+import { isEmptyConfig, codexHome, copilotHome, hookCommand, hookSettingsPath, installHook, uninstallHook } from "./hooks.js";
 export const HARNESSES = ["claude", "cursor", "codex", "copilot", "vscode", "agents"];
 export const HARNESS_NAMES = {
     claude: "Claude Code",
@@ -124,8 +124,9 @@ function uninstallMcp(h, o) {
         const text = readFileSync(t.path, "utf8");
         if (!TOML_HEADER.test(text))
             return { harness: h, part: "mcp", path: t.path, changed: false };
+        const rest = tomlWithout(text);
         if (!o.dryRun)
-            writeFileSync(t.path, tomlWithout(text));
+            rest.trim() ? writeFileSync(t.path, rest) : rmSync(t.path);
         return { harness: h, part: "mcp", path: t.path, changed: true };
     }
     const cfg = readJson(t.path);
@@ -133,7 +134,7 @@ function uninstallMcp(h, o) {
         return { harness: h, part: "mcp", path: t.path, changed: false };
     delete cfg[t.key].mrgn;
     if (!o.dryRun)
-        writeFileSync(t.path, JSON.stringify(cfg, null, 2) + "\n");
+        isEmptyConfig(cfg) ? rmSync(t.path) : writeFileSync(t.path, JSON.stringify(cfg, null, 2) + "\n");
     return { harness: h, part: "mcp", path: t.path, changed: true };
 }
 // ---- Skill -----------------------------------------------------------------------------------
