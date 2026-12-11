@@ -35,6 +35,17 @@ Never approve, decline or amend on the person's behalf. Your job is to open the 
 5. If `outcome` is `research_needed` (exit 4), the person marked spikes: research them (next section). A spike is never an approval; leave those statements as they are until the person decides.
 6. If you rewrote substantial parts, offer another review round; unchanged sentences keep their verdicts.
 
+## Set mrgn up in the person's agents
+
+When the person asks to use mrgn in another agent, or the MCP tools are missing where they expect them, run `mrgn install` (or `npx -y @mrgn/cli install`). It adds the MCP server, this skill and plan review to every agent it finds, keeps everything else in their settings, and changes nothing the second time.
+
+- Name the agents to pick: `mrgn install claude cursor codex copilot vscode agents`. `agents` writes only the skill to `~/.agents/skills/mrgn`, for any other agent that reads that folder.
+- `--project` writes the repository's files instead (`.mcp.json`, `.cursor/`, `.codex/`, `.github/`, `.vscode/`, `.agents/skills/`), so everyone who clones it gets mrgn.
+- `--dry-run` shows what would change; `--no-hook`, `--no-mcp`, `--no-skill` leave a part out. `mrgn uninstall` takes it all out.
+- Plan review makes the person review every plan in mrgn before the agent builds it. Ask before installing it if they only asked for the MCP server or the skill, and use `--no-hook` if they don't want it.
+
+Tell the person to restart the agents afterwards. In Codex they also trust the new hook once with `/hooks`. Never edit those settings files by hand when `mrgn install` can do it.
+
 ## A review already in progress
 
 If the person says they have a review open (started from their terminal, the queue or another agent), do not start another. `mrgn_open {path}` joins it and returns the same URL. Otherwise wait with `mrgn_result {path, wait_seconds: 300}` or `mrgn status <file> --wait 300`, then apply the result as above. Never pass `fresh` to get around an open review.
