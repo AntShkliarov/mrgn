@@ -1,10 +1,11 @@
 {
   "name": "@mrgn/cli",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Review with focus: mrgn puts each statement of a long Markdown document in focus, and you approve, decline or amend it with a single key. CLI, MCP server with inline UI, and an agent skill.",
   "scripts": {
     "build": "tsc && node build-ui.mjs && chmod +x dist/cli.js",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm run build && npm test"
   },
   "license": "MIT",
   "dependencies": {
@@ -44,6 +45,10 @@
     "mcp",
     "mcp-apps",
     "ai-agents",
+    "cursor",
+    "codex",
+    "copilot",
+    "agent-skills",
     "claude",
     "cli"
   ],

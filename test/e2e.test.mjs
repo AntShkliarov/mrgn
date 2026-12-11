@@ -37,8 +37,13 @@ test("CLI review: decisions over HTTP, CriticMarkup written, exit code 1", async
   const page = await url;
   const html = await (await fetch(page)).text();
   assert.match(html, /__MRGN_BOOT__/);
+  // The page carries the server's own version (from package.json), never a build-time stamp.
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.ok(html.includes(JSON.stringify(version)));
+  assert.doesNotMatch(html, /%%MRGN_VERSION%%/);
   const base = page.replace("/s/", "/api/s/");
   const st = await api(base, "/state");
+  assert.equal(st.version, version);
   const [a, b, c] = st.statements.map((s) => s.id);
   await api(base, "/decide", { ids: [a], verdict: "approved" });
   await api(base, "/decide", { ids: [b], verdict: "declined", reason: "wrong" });

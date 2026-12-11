@@ -24,13 +24,19 @@ Usage
                                        Accept all marks and write clean Markdown
   ${APP_NAME} mcp                        Run the MCP server on stdio
 
-Plan review hooks (Claude Code, Cursor)
-  ${APP_NAME} hook install <claude|cursor> [--project <dir>] [--then <mode>]
-                                       Review every plan in mrgn before the agent builds it;
-                                       adds the hook to ~/.claude/settings.json or ~/.cursor/hooks.json
-                                       (or the project's own settings with --project)
-  ${APP_NAME} hook uninstall <claude|cursor> [--project <dir>]
-  ${APP_NAME} hook <claude|cursor> [--then <mode>]
+Set up your agents
+  ${APP_NAME} install [harness...] [--project [dir]] [--no-mcp] [--no-skill] [--no-hook] [--dry-run]
+                                       Add the MCP server, the skill and plan review to each
+                                       harness: claude, cursor, codex, copilot, vscode, agents.
+                                       No names: every harness found on this machine.
+                                       --project writes the project's files instead of yours
+  ${APP_NAME} uninstall [harness...] [--project [dir]]
+
+Plan review hooks (Claude Code, Cursor, Codex, Copilot CLI)
+  ${APP_NAME} hook install <claude|cursor|codex|copilot> [--project <dir>] [--then <mode>]
+                                       Only the plan hook; ${APP_NAME} install adds it too
+  ${APP_NAME} hook uninstall <claude|cursor|codex|copilot> [--project <dir>]
+  ${APP_NAME} hook <claude|cursor|codex|copilot> [--then <mode>]
                                        The hook itself: reads the agent's JSON on stdin. Approve
                                        and the agent goes ahead; anything else goes back to it as
                                        instructions, and the revised plan opens as the next round.
@@ -309,8 +315,50 @@ function spikeCmd(args: string[]): number {
   }
 }
 
+async function installCmd(args: string[], remove: boolean): Promise<number> {
+  const m = await import("./install.js");
+  const names: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--project") {
+      if (args[i + 1] && !args[i + 1].startsWith("--")) i++;
+      continue;
+    }
+    if (!args[i].startsWith("--")) names.push(args[i]);
+  }
+  const unknown = names.filter((n) => !m.HARNESSES.includes(n as any));
+  if (unknown.length) throw new Error(`Unknown harness ${unknown.join(", ")}. Pick from: ${m.HARNESSES.join(", ")}`);
+  const harnesses = (names.length ? names : m.detectHarnesses()) as InstallHarness[];
+  const project = args.includes("--project") ? (arg(args, "--project") && !arg(args, "--project")!.startsWith("--") ? arg(args, "--project") : process.cwd()) : undefined;
+  const parts = (["mcp", "skill", "hook"] as const).filter((p) => !args.includes(`--no-${p}`));
+  const dryRun = args.includes("--dry-run");
+  const { steps, errors } = m.install(harnesses, { project, parts: [...parts], dryRun, remove });
+  const what = { mcp: "MCP server", skill: "skill", hook: "plan review hook" };
+  const out: string[] = [];
+  for (const h of harnesses) {
+    const mine = steps.filter((s) => s.harness === h);
+    const shared = h !== "claude" && parts.includes("skill") && !mine.some((s) => s.part === "skill") && m.partsFor(h).includes("skill");
+    if (!mine.length && !shared) continue;
+    out.push(m.HARNESS_NAMES[h]);
+    for (const s of mine) {
+      const verb = remove ? (s.changed ? "removed from" : "not in") : s.changed ? (dryRun ? "would be added to" : s.note === "updated" ? "updated in" : "added to") : "already in";
+      out.push(`  ${what[s.part].padEnd(17)} ${verb} ${s.path}`);
+    }
+    if (shared) out.push(`  ${"skill".padEnd(17)} shared with the harnesses above (${m.skillDir(h, project)})`);
+  }
+  for (const e of errors) out.push(`! ${e}`);
+  if (!remove && !dryRun && steps.some((s) => s.changed)) {
+    out.push("", "Restart the agents to pick it up.");
+    if (steps.some((s) => s.harness === "codex" && s.part === "hook" && s.changed)) out.push("Codex asks you to trust a new hook once: run /hooks in Codex.");
+    if (steps.some((s) => s.part === "hook" && s.changed)) out.push("Plan review opens the next time an agent proposes a plan.");
+  }
+  process.stderr.write(out.join("\n") + "\n");
+  return errors.length ? 3 : 0;
+}
+
+type InstallHarness = import("./install.js").Harness;
+
 async function hookCmd(args: string[]): Promise<number> {
-  const { AGENTS, runHook, installHook, uninstallHook } = await import("./hooks.js");
+  const { AGENTS, AGENT_NAMES, runHook, installHook, uninstallHook, hookCommand } = await import("./hooks.js");
   const [sub, maybe] = args;
   const agentOf = (a?: string) => {
     if (!a || !AGENTS.includes(a as any)) throw new Error(`Name the agent: ${APP_NAME} hook ${sub ?? "install"} <${AGENTS.join("|")}>`);
@@ -321,8 +369,8 @@ async function hookCmd(args: string[]): Promise<number> {
     const project = args.includes("--project") ? (arg(args, "--project") && !arg(args, "--project")!.startsWith("--") ? arg(args, "--project") : process.cwd()) : undefined;
     const then = arg(args, "--then");
     if (then && agent !== "claude") throw new Error("--then is for Claude Code only");
-    const r = sub === "install" ? installHook(agent, { project, command: then ? `mrgn hook ${agent} --then ${then}` : undefined }) : uninstallHook(agent, { project });
-    const who = agent === "claude" ? "Claude Code" : "Cursor";
+    const r = sub === "install" ? installHook(agent, { project, command: hookCommand(agent, then ? `--then ${then}` : "") }) : uninstallHook(agent, { project });
+    const who = AGENT_NAMES[agent];
     process.stderr.write(
       sub === "install"
         ? r.changed
@@ -379,6 +427,11 @@ async function main(argv: string[]): Promise<number> {
     }
     case "hook":
       return hookCmd(rest);
+    case "install":
+    case "setup":
+      return installCmd(rest, false);
+    case "uninstall":
+      return installCmd(rest, true);
     case "spikes":
       return spikesCmd(rest);
     case "spike":

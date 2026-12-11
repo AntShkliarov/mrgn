@@ -52,8 +52,17 @@ body.focus .s.cur kbd { color: var(--accent); }
 .keys dd { margin: 0; }
 .keys dt.g { grid-column: 1 / -1; color: var(--soft); font-size: .8em; margin-top: .9em; }
 footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; gap: 1.6em; flex-wrap: wrap; }
+.works { font-size: 13.5px; color: var(--soft); margin: -1em 0 2em; line-height: 1.9; }
+.works span { color: var(--ink); white-space: nowrap; }
+.works span + span::before { content: "· "; color: var(--faint); }
+.agents { margin: 2em 0; font-size: .92em; }
+.agents div { display: grid; grid-template-columns: 13.5em 1fr; gap: 0 1.5em; margin-bottom: .35em; }
+.agents dt { color: var(--accent); white-space: nowrap; }
+.agents dd { margin: 0; color: var(--soft); }
+.agents dd b { font-weight: inherit; color: var(--ink); }
+.agents dd b::after { content: " ·"; color: var(--faint); }
 .hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12.5px; color: var(--soft); background: var(--bg); padding: 4px 12px; border-radius: 99px; box-shadow: 0 0 0 1px var(--faint); }
-@media (max-width: 640px) { body { font-size: 15.5px; } main { padding-top: 9vh; } .hint { display: none; } }
+@media (max-width: 640px) { body { font-size: 15.5px; } main { padding-top: 9vh; } .hint { display: none; } .cmd .c { display: none; } .agents div { grid-template-columns: 1fr; margin-bottom: .9em; } }
 </style>
 </head>
 <body class="focus">
@@ -64,11 +73,11 @@ footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; ga
   </picture>
 
   <h1 class="s">Review with focus.</h1>
-  <p class="s">Your agent wrote forty pages. mrgn puts each statement in focus, and you approve, decline or amend it with a single key.</p>
-  <p class="s">Any agent can hand you a document and get your verdicts back as data.</p>
 
   <div class="cmd"><span class="p">$ </span>npm i -g @mrgn/cli
-<span class="p">$ </span>mrgn plan.md<button class="copy" data-copy="npm i -g @mrgn/cli">copy</button></div>
+<span class="p">$ </span>mrgn install<span class="p c">   # connect your agents</span>
+<span class="p">$ </span>mrgn plan.md<button class="copy" data-copy="npm i -g @mrgn/cli && mrgn install">copy</button></div>
+  <p class="works"><code>mrgn install</code> finds <span>Claude Code</span> <span>Cursor</span> <span>Codex</span> <span>Copilot</span> <span>VS Code</span> and any agent that reads <code>.agents/skills</code>, and gives each the MCP server, the skill and plan review.</p>
 
   <figure>
     <img src="media/demo.gif" alt="Reviewing a launch plan in mrgn: approving, amending and declining statements with the keyboard" width="880" height="512">
@@ -128,8 +137,17 @@ footer { margin-top: 6em; font-size: 13px; color: var(--soft); display: flex; ga
 
   <h2>For agents</h2>
   <p class="s">An MCP server with an inline review UI, a command line that reports the outcome in its exit code, and a skill.</p>
+  <p class="s">One command sets them up in every agent on your machine. Name the ones you want, or add <code>--project</code> to set up a repository for everyone who clones it.</p>
+  <dl class="agents">
+    <div><dt>mrgn install claude</dt><dd><b>Claude Code</b> plan review on ExitPlanMode</dd></div>
+    <div><dt>mrgn install cursor</dt><dd><b>Cursor</b> plan review on the plan tool</dd></div>
+    <div><dt>mrgn install codex</dt><dd><b>Codex</b> plan review in plan mode</dd></div>
+    <div><dt>mrgn install copilot</dt><dd><b>Copilot CLI</b> plan review on exit_plan_mode</dd></div>
+    <div><dt>mrgn install vscode</dt><dd><b>Copilot in VS Code</b> MCP server and skill</dd></div>
+    <div><dt>mrgn install agents</dt><dd><b>Any agent that reads .agents/skills</b> the skill</dd></div>
+  </dl>
+  <p class="s">With plan review on, the agent's plan opens in mrgn before it writes code. Decline or amend a step and the plan goes back with your verdicts; the revised one opens as round 2, showing only what changed.</p>
   <p class="s">Start a review in the terminal and any agent can join it and wait for your verdicts. A review queue holds what you and your agents want looked at later.</p>
-  <div class="cmd"><span class="p">$ </span>claude mcp add mrgn -- npx -y @mrgn/cli mcp<button class="copy" data-copy="claude mcp add mrgn -- npx -y @mrgn/cli mcp">copy</button></div>
 
   <footer>
     <a href="https://github.com/AntShkliarov/mrgn">GitHub</a>

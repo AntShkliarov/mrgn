@@ -189,7 +189,7 @@ export function openPlanRound(file: string, plan: string): { session: ReviewSess
 const quote = (t: string) => `"${t.replace(/\s+/g, " ").trim()}"`;
 
 /** The person's verdicts as instructions for the agent that wrote the plan. */
-export function planFeedback(r: AgentResult, round: PlanRound, toolName: string): string {
+export function planFeedback(r: AgentResult, round: PlanRound, resubmit: string): string {
   const s = r.summary;
   const tally = [`${s.approved} approved`, s.declined && `${s.declined} declined`, s.amended && `${s.amended} amended`, s.spike && `${s.spike} need research`].filter(Boolean).join(", ");
   const again = new Set(round.feedback.filter((f) => f.status === "ignored" && f.now).map((f) => f.now!));
@@ -197,7 +197,7 @@ export function planFeedback(r: AgentResult, round: PlanRound, toolName: string)
   const tag = (e: LedgerEntry) => (again.has(e.id) ? " [asked in the last round too]" : "");
   const out: string[] = [
     `The person reviewed this plan in mrgn (round ${round.n}): ${tally}. The plan is not approved yet.`,
-    `Revise the plan and call ${toolName} again. Keep every approved statement word for word, so the next round shows the person only what changed.`,
+    `Revise the plan and ${resubmit}. Keep every approved statement word for word, so the next round shows the person only what changed.`,
   ];
   if (r.comment) out.push("", `Overall comment, read this first: ${r.comment}`);
   const declined = r.changes.filter((e) => e.verdict === "declined");

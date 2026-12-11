@@ -6,19 +6,21 @@ import { spawn } from "node:child_process";
 import { ConflictError } from "./core/session.js";
 import { VERDICTS } from "./core/ledger.js";
 import { registerLive, unregisterLive } from "./core/live.js";
+import { APP_VERSION } from "./name.js";
 const here = dirname(fileURLToPath(import.meta.url));
 /**
  * The single-file review UI, built by `npm run build:ui`. Read when the process starts, so a
  * long-running server keeps serving the page that matches its own code even after an upgrade
  * replaces the files on disk.
  */
-const uiPage = readFileSync(join(here, "ui.html"), "utf8");
+const page = (file) => readFileSync(join(here, file), "utf8").replaceAll("%%MRGN_VERSION%%", APP_VERSION);
+const uiPage = page("ui.html");
 /** The page for MCP Apps hosts, with the MCP Apps SDK. */
 export function uiHtml() {
     return uiPage;
 }
 /** The page for browser tabs: the same app without the SDK, which only an MCP host uses. */
-const webPage = readFileSync(join(here, "ui-web.html"), "utf8");
+const webPage = page("ui-web.html");
 export function uiWebHtml() {
     return webPage;
 }
