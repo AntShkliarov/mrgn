@@ -1,7 +1,9 @@
 import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
-const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+// The page's version is filled in by the server when it reads the page (src/http.ts), from
+// package.json, so a version bump without a rebuild can never make the page disagree with it.
+const VERSION_TOKEN = "%%MRGN_VERSION%%";
 
 // Two pages from one source: ui.html for MCP Apps hosts carries the SDK; ui-web.html, served to
 // browser tabs by the review server, leaves it out (the page only loads it in an MCP host).
@@ -23,7 +25,7 @@ for (const [file, plugins] of [["dist/ui.html", []], ["dist/ui-web.html", [noSdk
     minify: true,
     write: false,
     legalComments: "none",
-    define: { __MRGN_VERSION__: JSON.stringify(version) },
+    define: { __MRGN_VERSION__: JSON.stringify(VERSION_TOKEN) },
     plugins,
   });
   const js = out.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
