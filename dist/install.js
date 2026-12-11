@@ -12,8 +12,11 @@ export const HARNESS_NAMES = {
     vscode: "Copilot in VS Code",
     agents: "Other agents (.agents/skills)",
 };
-/** The MCP server, the same everywhere: npx keeps it on the latest release. */
-const MCP = { command: "npx", args: ["-y", "@mrgn/cli", "mcp"] };
+/**
+ * The MCP server, the same everywhere. @latest makes npx check for a new release each time the
+ * agent starts it; a bare @mrgn/cli would keep running whatever version npx cached first.
+ */
+const MCP = { command: "npx", args: ["-y", "@mrgn/cli@latest", "mcp"] };
 /** VS Code's user profile folder, where its user-level mcp.json lives. */
 export function vscodeUserDir() {
     if (process.platform === "darwin")
@@ -75,7 +78,12 @@ function readJson(path) {
     }
 }
 const TOML_HEADER = /^\s*\[\s*mcp_servers\s*\.\s*"?mrgn"?\s*\]\s*$/m;
-const TOML_BLOCK = `[mcp_servers.mrgn]\ncommand = "npx"\nargs = ["-y", "@mrgn/cli", "mcp"]\n`;
+const TOML_BLOCK = `[mcp_servers.mrgn]\ncommand = "npx"\nargs = ["-y", "@mrgn/cli@latest", "mcp"]\n`;
+/** The text of the [mcp_servers.mrgn] table and its sub-tables. */
+function tomlBlock(text) {
+    const rest = tomlWithout(text).split("\n");
+    return text.split("\n").filter((l) => !rest.includes(l)).join("\n");
+}
 /** Remove the [mcp_servers.mrgn] table (and any of its sub-tables) from a config.toml. */
 export function tomlWithout(text) {
     const lines = text.split("\n");
@@ -95,24 +103,34 @@ function installMcp(h, o) {
     if (!t)
         return undefined;
     if (t.format === "toml") {
-        const text = existsSync(t.path) ? readFileSync(t.path, "utf8") : "";
-        if (TOML_HEADER.test(text))
+        let text = existsSync(t.path) ? readFileSync(t.path, "utf8") : "";
+        const had = TOML_HEADER.test(text);
+        if (had && text.includes(TOML_BLOCK))
             return { harness: h, part: "mcp", path: t.path, changed: false };
+        // An older mrgn entry (for example one without @latest) is replaced; one pointing elsewhere is left alone.
+        if (had && !/@mrgn\/cli/.test(tomlBlock(text)))
+            return { harness: h, part: "mcp", path: t.path, changed: false, note: "custom" };
+        if (had)
+            text = tomlWithout(text);
         if (!o.dryRun) {
             mkdirSync(dirname(t.path), { recursive: true });
             writeFileSync(t.path, (text.trim() ? text.replace(/\s*$/, "\n\n") : "") + TOML_BLOCK);
         }
-        return { harness: h, part: "mcp", path: t.path, changed: true };
+        return { harness: h, part: "mcp", path: t.path, changed: true, note: had ? "updated" : undefined };
     }
     const cfg = readJson(t.path);
-    if (cfg[t.key]?.mrgn)
+    const cur = cfg[t.key]?.mrgn;
+    if (cur && JSON.stringify(cur) === JSON.stringify(t.value))
         return { harness: h, part: "mcp", path: t.path, changed: false };
+    // An older mrgn entry (for example one without @latest) is replaced; one pointing elsewhere is left alone.
+    if (cur && !JSON.stringify(cur).includes("@mrgn/cli"))
+        return { harness: h, part: "mcp", path: t.path, changed: false, note: "custom" };
     cfg[t.key] = { ...(cfg[t.key] ?? {}), mrgn: t.value };
     if (!o.dryRun) {
         mkdirSync(dirname(t.path), { recursive: true });
         writeFileSync(t.path, JSON.stringify(cfg, null, 2) + "\n");
     }
-    return { harness: h, part: "mcp", path: t.path, changed: true };
+    return { harness: h, part: "mcp", path: t.path, changed: true, note: cur ? "updated" : undefined };
 }
 function uninstallMcp(h, o) {
     const t = mcpTarget(h, o.project);

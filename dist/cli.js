@@ -6,7 +6,7 @@ import { ReviewSession, readResult, finalizeFile } from "./core/session.js";
 import { segment } from "./core/segment.js";
 import { ReviewHttp, openBrowser } from "./http.js";
 import { enqueue, dequeue, clearQueue, readQueue, setItem, nextQueued, pendingCount, queueFile } from "./core/queue.js";
-import { findLive, reachable, waitForResult, versionWarning } from "./core/live.js";
+import { findLive, reachable, waitForResult, versionWarning, servedByOlder, releaseLive, announceMove, listLive } from "./core/live.js";
 import { listSpikes, attachFindings, claimSpike, findSpike, brief } from "./core/spikes.js";
 const HELP = `${APP_NAME} ${APP_VERSION}: review a Markdown document statement by statement.
 
@@ -29,6 +29,10 @@ Set up your agents
                                        No names: every harness found on this machine.
                                        --project writes the project's files instead of yours
   ${APP_NAME} uninstall [harness...] [--project [dir]]
+  ${APP_NAME} live [--json]               Reviews open right now, with the process and version serving them
+  ${APP_NAME} live stop <pid|file.md|--old>
+                                       Stop the process serving a review (--old: every one that runs
+                                       a different version). Verdicts are kept
 
 Plan review hooks (Claude Code, Cursor, Codex, Copilot CLI)
   ${APP_NAME} hook install <claude|cursor|codex|copilot> [--project <dir>] [--then <mode>]
@@ -102,10 +106,18 @@ async function joinLive(rec, args) {
 }
 async function review(file, args) {
     const rec = findLive(resolve(file));
+    let takenFrom;
     if (rec && (await reachable(rec))) {
-        if (args.includes("--fresh"))
-            throw new Error(`${rec.path} is open for review at ${rec.url}. Finish or stop that review before starting over with --fresh.`);
-        return joinLive(rec, args);
+        // Served by older mrgn code: take the review over, so it runs this version. Verdicts are in the ledger.
+        if (servedByOlder(rec) && (await releaseLive(rec))) {
+            takenFrom = rec;
+            process.stderr.write(`${APP_NAME}: took over the review from process ${rec.pid} (${APP_NAME} ${rec.version}); your verdicts are kept\n`);
+        }
+        else {
+            if (args.includes("--fresh"))
+                throw new Error(`${rec.path} is open for review at ${rec.url}. Finish or stop that review before starting over with --fresh.`);
+            return joinLive(rec, args);
+        }
     }
     const nf = arg(args, "--narratives");
     const narratives = nf ? JSON.parse(readFileSync(nf, "utf8")) : undefined;
@@ -120,12 +132,26 @@ async function review(file, args) {
     await http.start();
     http.add(s);
     const url = http.url(s);
+    if (takenFrom)
+        await announceMove(takenFrom, url);
     process.stderr.write(`${APP_NAME}: reviewing ${s.statements.length} statements in ${s.path}\n${APP_NAME}: ${url}\n`);
     if (!args.includes("--no-open"))
         openBrowser(url);
     const timeout = Number(arg(args, "--timeout") ?? 0);
     const quit = quitSignal();
-    await Promise.race([s.waitFinished(timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quit]);
+    let released = false;
+    const handedOver = new Promise((res) => (http.onRelease = () => ((released = true), res())));
+    await Promise.race([s.waitFinished(timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quit, handedOver]);
+    if (released) {
+        // A newer mrgn took the review over. Keep this server up so open tabs follow it there, and
+        // wait for the result the same way as a joined review.
+        process.stderr.write(`${APP_NAME}: a newer ${APP_NAME} took this review over; waiting for it to finish there\n`);
+        const r = await Promise.race([waitForResult(s.path, timeout > 0 ? timeout * 1000 : 2 ** 31 - 1), quit.then(() => readResult(s.path))]);
+        http.close();
+        process.stderr.write(summaryLine(r));
+        print(r);
+        return r.exitCode;
+    }
     if (!s.finished && args.includes("--mark-on-exit"))
         writeFileSync(s.path, s.markedDocument());
     http.close();
@@ -351,7 +377,7 @@ async function installCmd(args, remove) {
             continue;
         out.push(m.HARNESS_NAMES[h]);
         for (const s of mine) {
-            const verb = remove ? (s.changed ? "removed from" : "not in") : s.changed ? (dryRun ? "would be added to" : s.note === "updated" ? "updated in" : "added to") : "already in";
+            const verb = remove ? (s.changed ? "removed from" : "not in") : s.changed ? (dryRun ? "would be added to" : s.note === "updated" ? "updated in" : "added to") : s.note === "custom" ? "kept your own entry in" : "already in";
             out.push(`  ${what[s.part].padEnd(17)} ${verb} ${s.path}`);
         }
         if (shared)
@@ -368,6 +394,49 @@ async function installCmd(args, remove) {
     }
     process.stderr.write(out.join("\n") + "\n");
     return errors.length ? 3 : 0;
+}
+/** Reviews open right now, and a way to stop the process behind one (for example one running old code). */
+async function liveCmd(args) {
+    const [sub, target] = args;
+    const recs = listLive();
+    if (sub === "stop") {
+        if (!target)
+            throw new Error(`Usage: ${APP_NAME} live stop <pid|file.md|--old>`);
+        const old = target === "--old";
+        const hits = recs.filter((r) => (old ? r.version !== APP_VERSION : String(r.pid) === target || r.path === resolve(target)));
+        const pids = [...new Set(hits.map((r) => r.pid))];
+        if (!pids.length) {
+            process.stderr.write(`${APP_NAME}: no open review matches ${target}\n`);
+            return old ? 0 : 3;
+        }
+        for (const pid of pids) {
+            try {
+                process.kill(pid, "SIGTERM");
+                const files = hits.filter((r) => r.pid === pid).map((r) => r.path);
+                process.stderr.write(`${APP_NAME}: stopped process ${pid} (${APP_NAME} ${hits.find((r) => r.pid === pid)?.version ?? "older than 0.3.6"}), which served ${files.join(", ")}\n`);
+            }
+            catch (e) {
+                process.stderr.write(`${APP_NAME}: could not stop process ${pid}: ${e?.message ?? e}\n`);
+            }
+        }
+        process.stderr.write(`${APP_NAME}: verdicts are kept; open the file again to continue. If an agent's MCP server was stopped, restart that agent.\n`);
+        return 0;
+    }
+    if (args.includes("--json")) {
+        print(recs);
+        return 0;
+    }
+    if (!recs.length) {
+        process.stderr.write(`${APP_NAME}: no reviews open\n`);
+        return 0;
+    }
+    for (const r of recs) {
+        const stale = r.version !== APP_VERSION ? `  <- ${APP_NAME} ${r.version ?? "older than 0.3.6"}, this is ${APP_VERSION}` : "";
+        process.stdout.write(`${r.path}\n  process ${r.pid}  ${r.url}${stale}\n`);
+    }
+    if (recs.some((r) => r.version !== APP_VERSION))
+        process.stdout.write(`\nStop the ones on older code: ${APP_NAME} live stop --old\n`);
+    return 0;
 }
 async function hookCmd(args) {
     const { AGENTS, AGENT_NAMES, runHook, installHook, uninstallHook, hookCommand } = await import("./hooks.js");
@@ -441,6 +510,8 @@ async function main(argv) {
         }
         case "hook":
             return hookCmd(rest);
+        case "live":
+            return liveCmd(rest);
         case "install":
         case "setup":
             return installCmd(rest, false);

@@ -144,6 +144,11 @@ function httpBackend(api: string): Backend {
       throw new SaveFailure(NO_SERVER, "offline");
     }
     const j = await r.json().catch(() => ({}));
+    // A newer mrgn took this review over: its page lives at another address now.
+    if (r.status === 410 && typeof j.movedTo === "string") {
+      location.replace(j.movedTo);
+      throw new SaveFailure("This review moved to a newer mrgn; opening it there", "refused");
+    }
     if (!r.ok) throw new SaveFailure(j.error ?? r.statusText, r.status === 409 ? "conflict" : "refused");
     return j;
   };
