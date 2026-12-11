@@ -800,6 +800,11 @@ function amendInPlace(s: St): Promise<string | null> {
     ta.value = s.amendment ?? s.raw;
     e.style.display = "none";
     const code = s.block === "code";
+    // A code block is edited as it is shown: same font and size, lines never wrapped.
+    if (code) {
+      ta.classList.add("code");
+      ta.wrap = "off";
+    }
     const hint = code ? `${MOD}Enter save · Enter new line · Esc cancel` : "Enter save · ⇧Enter new line · Esc cancel";
     const remove = placeAfter(e, editorBox(ta, hint));
     const fit = () => {

@@ -480,3 +480,42 @@ test("O lists the headings with their verdicts; Enter and [ ] move by section", 
     p.kill();
   }
 });
+
+test("a diagram in a code block keeps its columns: strict monospace, no wrapping, edited as shown", { skip: !chromium && "Playwright not installed" }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "mrgn-ui-"));
+  const file = join(home, "diagram.md");
+  const wide = "+----------+     +------------+     +-----------+     +-----------+     +-----------+";
+  writeFileSync(file, `# Flow\n\nThe client calls the gateway.\n\n\`\`\`\n${wide}\n| Web mmmm |  -> | Gateway ww | ->  | Warehouse |\n${wide}\n\`\`\`\n`);
+  const { p, url } = start(file, home);
+  const browser = await chromium.launch();
+  try {
+    const pg = await browser.newPage({ viewport: { width: 420, height: 800 } });
+    await pg.goto(await url);
+    await pg.waitForSelector(".st.code");
+    const box = await pg.$eval(".st.code", (e) => {
+      const cs = getComputedStyle(e);
+      return { ws: cs.whiteSpace, font: cs.fontFamily, lig: cs.fontVariantLigatures, lh: parseFloat(cs.lineHeight), fs: parseFloat(cs.fontSize), h: e.clientHeight, sw: e.scrollWidth, cw: e.clientWidth };
+    });
+    assert.equal(box.ws, "pre", "lines never wrap");
+    assert.doesNotMatch(box.font.split(",")[0], /Duo/, "no duospace font in code");
+    assert.equal(box.lig, "none");
+    assert.ok(box.sw > box.cw, "a line wider than the page scrolls sideways instead of wrapping");
+    // Every glyph of a line takes the same width: m and w as wide as a space.
+    const widths = await pg.$eval(".st.code", (e) => {
+      const c = document.createElement("canvas").getContext("2d");
+      c.font = `${getComputedStyle(e).fontSize} ${getComputedStyle(e).fontFamily}`;
+      return ["m", "w", " ", "-", "|"].map((ch) => c.measureText(ch).width);
+    });
+    assert.ok(widths.every((w) => Math.abs(w - widths[0]) < 0.01), `same width for every character: ${widths}`);
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("e");
+    const ta = await pg.waitForSelector("textarea.edit.code");
+    const tcs = await ta.evaluate((e) => ({ wrap: e.wrap, font: getComputedStyle(e).fontFamily, fs: parseFloat(getComputedStyle(e).fontSize) }));
+    assert.equal(tcs.wrap, "off");
+    assert.equal(tcs.font, box.font, "the editor uses the same font as the block");
+    assert.equal(tcs.fs, box.fs, "and the same size");
+  } finally {
+    await browser.close();
+    p.kill();
+  }
+});
