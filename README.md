@@ -13,10 +13,7 @@
   <img alt="CriticMarkup" src="https://img.shields.io/badge/output-CriticMarkup-6f6f6a">
 </p>
 
-<p align="center"><b>Review with focus.</b><br>
-Your agent wrote forty pages. mrgn puts each statement in focus,<br>
-and you approve, decline or amend it with a single key.<br>
-Any agent can hand you a document and get your verdicts back as data.</p>
+<p align="center"><b>Review with focus.</b></p>
 
 <p align="center">
   <img src="docs/media/demo.gif" alt="Reviewing a launch plan in mrgn: approving, amending and declining statements with the keyboard" width="880">
