@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homeDir } from "./queue.js";
 import { APP_NAME, APP_VERSION } from "../name.js";
@@ -90,7 +90,64 @@ export function findLive(path) {
 export function versionWarning(rec) {
     if (rec.version === APP_VERSION)
         return undefined;
-    return `The review is served by process ${rec.pid}, which runs ${APP_NAME} ${rec.version ?? "older than 0.3.6"}; this is ${APP_NAME} ${APP_VERSION}. Until that process restarts, the review runs its older code. Finish or stop it, then open the file again.`;
+    return `The review is served by process ${rec.pid}, which runs ${APP_NAME} ${rec.version ?? "older than 0.3.6"}; this is ${APP_NAME} ${APP_VERSION}. Until that process stops, the review runs its older code and its page warns about it. Stop it with \`${APP_NAME} live stop ${rec.pid}\` (your verdicts are kept), then open the file again. If it is an agent's MCP server, restart that agent afterwards.`;
+}
+/** Compare two versions like 0.6.2: negative when a is older than b. A missing version is the oldest. */
+export function compareVersions(a, b) {
+    const n = (v) => (v ?? "0").split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
+    const [x, y] = [n(a), n(b)];
+    for (let i = 0; i < 3; i++)
+        if (x[i] !== y[i])
+            return x[i] - y[i];
+    return 0;
+}
+/** Is this review served by older mrgn code than this process runs? */
+export function servedByOlder(rec) {
+    return compareVersions(rec.version, APP_VERSION) < 0;
+}
+/**
+ * Ask the process serving this review to hand it over (mrgn 0.6.2 and later can). It stops serving
+ * it; the verdicts are in the ledger, so this process opens the same review with its own code.
+ */
+export async function releaseLive(rec) {
+    try {
+        const r = await fetch(`${rec.api}/release`, { method: "POST", signal: AbortSignal.timeout(3000) });
+        return r.ok;
+    }
+    catch {
+        return false;
+    }
+}
+/** Tell the process that handed a review over where it lives now, so its open tabs follow. */
+export async function announceMove(rec, url) {
+    try {
+        await fetch(`${rec.api}/moved`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }), signal: AbortSignal.timeout(3000) });
+    }
+    catch {
+        /* the old tab says it lost the server instead */
+    }
+}
+/** Every review open right now, with the process and version serving it. */
+export function listLive() {
+    const dir = join(homeDir(), "live");
+    if (!existsSync(dir))
+        return [];
+    const out = [];
+    for (const f of readdirSync(dir)) {
+        if (!f.endsWith(".json"))
+            continue;
+        try {
+            const rec = JSON.parse(readFileSync(join(dir, f), "utf8"));
+            if (alive(rec.pid))
+                out.push(rec);
+            else
+                unlinkSync(join(dir, f));
+        }
+        catch {
+            /* half-written or gone */
+        }
+    }
+    return out;
 }
 /** Is the review behind this record still being served? Clears the record if not. */
 export async function reachable(rec) {

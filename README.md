@@ -62,7 +62,7 @@ This finds the agents on your machine and gives each one the MCP server, the ski
 mrgn your-document.md
 ```
 
-A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. Or ask your agent: *"Write the launch plan, then send it to mrgn for my review."* To update later: `npm i -g @mrgn/cli@latest`, then `mrgn install` again for the latest skill.
+A browser tab opens. Press <kbd>A</kbd>, <kbd>D</kbd> or <kbd>E</kbd> on each highlighted statement, then <kbd>Shift</kbd>+<kbd>Enter</kbd> to finish. Or ask your agent: *"Write the launch plan, then send it to mrgn for my review."* To update later: `npm i -g @mrgn/cli@latest`, then `mrgn install` again for the latest skill and settings, and restart your agents so their MCP servers run the new version. A review still served by an older mrgn is taken over by the new one when you open the file again, with your verdicts kept; `mrgn live` lists open reviews and the version serving each, and `mrgn live stop --old` stops any process still on older code.
 
 ## Reviewing
 
@@ -258,7 +258,7 @@ Agents can use mrgn through the MCP server, the command line or the skill. All t
 `mrgn install` adds it to every agent it finds (see [Quick start](#quick-start)). By hand, for Claude Code:
 
 ```sh
-claude mcp add mrgn -- npx -y @mrgn/cli mcp
+claude mcp add mrgn -- npx -y @mrgn/cli@latest mcp
 ```
 
 Claude Desktop, Cursor and most other MCP hosts:
@@ -266,7 +266,7 @@ Claude Desktop, Cursor and most other MCP hosts:
 ```json
 {
   "mcpServers": {
-    "mrgn": { "command": "npx", "args": ["-y", "@mrgn/cli", "mcp"] }
+    "mrgn": { "command": "npx", "args": ["-y", "@mrgn/cli@latest", "mcp"] }
   }
 }
 ```
@@ -276,7 +276,7 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.mrgn]
 command = "npx"
-args = ["-y", "@mrgn/cli", "mcp"]
+args = ["-y", "@mrgn/cli@latest", "mcp"]
 ```
 
 VS Code uses `"servers"` instead of `"mcpServers"`, with `"type": "stdio"`.
