@@ -98,6 +98,25 @@ test("outcomes and exit codes", () => {
   assert.throws(() => s.decide([s.statements[0].id], "amended", ""), /amendment/);
 });
 
+test("text inside XML-style tags is reviewable; the tags stay as they are", () => {
+  const src =
+    "Intro.\n\n<examples>\n<yes>\n<goal>Testing for four apps</goal>\n<answer>Too large: split it. List the guides.</answer>\n</yes>\n</examples>\n\n" +
+    "<rules>\nBe <b>brief</b>, always.\n- Use plain words\n<!-- a note to self -->\n<script>run()</script>\n</rules>\n\n<p align=\"center\"><img src=\"x.png\" alt=\"Logo\"></p>\n";
+  const seg = segment(src);
+  assert.deepEqual(
+    seg.statements.map((s) => s.raw),
+    ["Intro.", "Testing for four apps", "Too large: split it.", "List the guides.", "Be <b>brief</b>, always.", "Use plain words"],
+  );
+  const joined = seg.pieces.map((p) => (p.kind === "text" ? p.text : seg.statements.find((s) => s.id === p.id).raw)).join("");
+  assert.equal(joined, src, "pieces rebuild the source exactly");
+  const [, goal, , list] = seg.statements;
+  const marked = renderCritic(seg, { [goal.id]: { verdict: "amended", amendment: "Testing for one app" }, [list.id]: { verdict: "declined" } });
+  assert.ok(marked.includes("<goal>{~~Testing for four apps~>Testing for one app~~}</goal>"));
+  assert.ok(marked.includes("</answer>") && marked.includes("<answer>Too large: split it. {--List the guides.--}</answer>"));
+  assert.equal(rejectAll(marked), src);
+  assert.ok(acceptAll(marked).includes("<goal>Testing for one app</goal>\n<answer>Too large: split it. </answer>"));
+});
+
 test("code blocks are one reviewable item; marks keep fences on their own lines", () => {
   const src = "Intro line.\n\n```sh\nrm -rf build\nnpm run build\n```\n\nOutro line.\n";
   const seg = segment(src);
