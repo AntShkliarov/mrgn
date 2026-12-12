@@ -274,7 +274,9 @@ function inline(raw: string): string {
   return esc(raw)
     .replace(/(`+)([^`]+?)\1/g, '<span class="mk">$1</span>$2<span class="mk">$1</span>')
     .replace(/(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\1/g, '<span class="mk">$1</span><b>$2</b><span class="mk">$1</span>')
-    .replace(/(^|[^*_])([*_])(?=\S)([^*_\n]+?)(?<=\S)\2/g, '$1<span class="mk">$2</span><i>$3</i><span class="mk">$2</span>')
+    .replace(/(^|[^*_])(\*)(?=\S)([^*_\n]+?)(?<=\S)\2/g, '$1<span class="mk">$2</span><i>$3</i><span class="mk">$2</span>')
+    // An underscore inside a word, as in too_large, is not emphasis.
+    .replace(/(^|[^\p{L}\p{N}*_])(_)(?=\S)([^*_\n]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, '$1<span class="mk">$2</span><i>$3</i><span class="mk">$2</span>')
     .replace(/(!?\[)([^\]]*)(\]\()([^)]*)(\))/g, '<span class="mk">$1</span>$2<span class="mk">$3$4$5</span>');
 }
 

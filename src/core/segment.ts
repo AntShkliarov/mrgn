@@ -157,6 +157,71 @@ function collectProtected(n: MdNode, base: number, out: Range[]): void {
   }
 }
 
+/** Inline elements stay inside the sentence around them; every other tag ends a run of text. */
+const INLINE_TAGS = new Set(
+  "a abbr b bdi bdo br cite code data del dfn em i img ins kbd mark q s samp small span strong sub sup time u var wbr".split(" "),
+);
+/** Elements whose content is not prose. */
+const OPAQUE = /^<(script|style|pre|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/i;
+const TAG = /^(<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[?!][^>]*>|<\/?([A-Za-z][\w.:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>)/;
+const LINE_START = /^[ \t]*(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+|#{1,6}[ \t]+|>[ \t]?)/;
+
+/** Ranges of prose inside a raw HTML block, each with its inline tags protected from sentence splits. */
+function htmlTextRuns(src: string, start: number, end: number): (Range & { protect: Range[] })[] {
+  const out: (Range & { protect: Range[] })[] = [];
+  let run: (Range & { protect: Range[] }) | null = null;
+  const close = (at: number) => {
+    if (run) {
+      run.end = at;
+      out.push(run);
+    }
+    run = null;
+  };
+  let i = start;
+  while (i < end) {
+    const rest = src.slice(i, end);
+    const opaque = OPAQUE.exec(rest);
+    if (opaque) {
+      close(i);
+      i += opaque[0].length;
+      continue;
+    }
+    const tag = src[i] === "<" ? TAG.exec(rest) : null;
+    if (tag) {
+      const name = tag[2]?.toLowerCase();
+      if (name && INLINE_TAGS.has(name) && run) (run as { protect: Range[] }).protect.push({ start: i, end: i + tag[0].length });
+      else if (name && INLINE_TAGS.has(name) && !run) run = { start: i, end: i, protect: [{ start: i, end: i + tag[0].length }] };
+      else close(i);
+      i += tag[0].length;
+      continue;
+    }
+    // A Markdown list item, heading or quote line inside the block starts a new run, without its marker.
+    if (i === start || src[i - 1] === "\n") {
+      const m = LINE_START.exec(rest);
+      if (m) {
+        close(i);
+        i += m[0].length;
+        run = { start: i, end: i, protect: [] };
+        continue;
+      }
+      if (src[i] === "\n" || /^[ \t]*\r?\n/.test(rest)) close(i);
+    }
+    if (!run) run = { start: i, end: i, protect: [] };
+    i++;
+  }
+  close(end);
+  // A run counts only when it has words outside its tags.
+  return out.filter((r) => {
+    let text = "";
+    let p = r.start;
+    for (const t of r.protect) {
+      text += src.slice(p, t.start);
+      p = t.end;
+    }
+    return /\p{L}|\p{N}/u.test(text + src.slice(p, r.end));
+  });
+}
+
 /** Split Markdown into reviewable statements. Deterministic: same input, same ids. */
 export function segment(source: string): Segmented {
   const fm = frontMatterLength(source);
@@ -209,7 +274,17 @@ export function segment(source: string): Segmented {
       }
       return;
     }
-    // HTML, math, definitions and thematic breaks are not reviewed.
+    // A raw HTML block, such as the XML-style tags of a prompt file: the text between the tags is reviewed.
+    if (n.type === "html") {
+      const s = n.position?.start.offset;
+      const e = n.position?.end.offset;
+      if (s === undefined || e === undefined) return;
+      const path = pathNow();
+      for (const run of htmlTextRuns(source, fm + s, fm + e))
+        for (const r of splitSentences(source, run, run.protect)) ranges.push({ ...r, headingPath: [...path], block: ctx });
+      return;
+    }
+    // Math, definitions and thematic breaks are not reviewed.
     if (["html", "math", "definition", "footnoteDefinition", "thematicBreak", "yaml", "toml"].includes(n.type)) return;
     const next: Statement["block"] = n.type === "blockquote" ? "quote" : n.type === "listItem" ? "list" : ctx;
     for (const c of n.children ?? []) visit(c, next);
