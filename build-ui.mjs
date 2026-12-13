@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 
 // The page's version is filled in by the server when it reads the page (src/http.ts), from
 // package.json, so a version bump without a rebuild can never make the page disagree with it.
@@ -33,3 +33,9 @@ for (const [file, plugins] of [["dist/ui.html", []], ["dist/ui-web.html", [noSdk
   writeFileSync(file, html);
   console.log(`${file} ${(html.length / 1024).toFixed(0)} KB`);
 }
+
+// Mermaid draws diagrams in the browser review; the server hands it out from dist/vendor.
+mkdirSync("dist/vendor", { recursive: true });
+copyFileSync("node_modules/mermaid/dist/mermaid.min.js", "dist/vendor/mermaid.min.js");
+copyFileSync("node_modules/mermaid/LICENSE", "dist/vendor/mermaid.LICENSE");
+copyFileSync("node_modules/mermaid/THIRD_PARTY_NOTICES", "dist/vendor/mermaid.THIRD_PARTY_NOTICES");

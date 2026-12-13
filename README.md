@@ -121,7 +121,7 @@ Hold <kbd>Shift</kbd> and move to select a run of statements. One key then appro
 
 ### What counts as a statement
 
-Every sentence of prose is a statement, whether it sits in a paragraph, a list or a quote. So is each table row (shown as a real table) and each code block. Headings, HTML and front matter stay on the page as context.
+Every sentence of prose is a statement, whether it sits in a paragraph, a list, a quote or between XML-style tags like `<goal>` in a prompt file. So is each table row (shown as a real table) and each code block. A Mermaid block is drawn as a diagram in the browser review: <kbd>V</kbd> shows its source, and <kbd>E</kbd> amends the source with a live preview. Headings, tags and front matter stay on the page as context, the tags small and faint.
 
 <p align="center"><img src="docs/media/table.png" alt="A table row amended from Feb 17 to Feb 24 with a reason, and a declined code block" width="880"></p>
 

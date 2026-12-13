@@ -24,7 +24,7 @@ export function renderCritic(
   const byId = new Map(seg.statements.map((s) => [s.id, s]));
   const walk = (pieces: Piece[]): string =>
     pieces
-      .map((p) => (p.kind === "text" ? p.text : p.kind === "table" ? walk(p.parts) : withNote(byId.get(p.id)!, decisions[p.id], comments[p.id])))
+      .map((p) => (p.kind === "text" ? p.text : p.kind === "table" || p.kind === "html" ? walk(p.parts) : withNote(byId.get(p.id)!, decisions[p.id], comments[p.id])))
       .join("");
   const head = docComment?.trim() ? `${DOC_PREFIX}${safe(docComment.trim())}<<}\n\n` : "";
   return head + walk(seg.pieces);

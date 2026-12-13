@@ -24,6 +24,7 @@ export function uiHtml(): string {
 }
 /** The page for browser tabs: the same app without the SDK, which only an MCP host uses. */
 const webPage = page("ui-web.html");
+let mermaidJs: Buffer | undefined;
 export function uiWebHtml(): string {
   return webPage;
 }
@@ -122,6 +123,15 @@ export class ReviewHttp {
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const u = new URL(req.url ?? "/", "http://x");
     if (u.pathname === "/favicon.ico") return void res.writeHead(204).end();
+    // Mermaid, for drawing diagrams; the page loads it only when a document has one.
+    if (u.pathname === "/vendor/mermaid.min.js" && req.method === "GET") {
+      try {
+        mermaidJs ??= readFileSync(join(here, "vendor/mermaid.min.js"));
+      } catch {
+        return void res.writeHead(404).end();
+      }
+      return void res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "max-age=86400" }).end(mermaidJs);
+    }
     if (u.pathname === "/queue/next" && req.method === "GET") return send(res, 200, this.queuePeek?.(u.searchParams.get("done") ?? "") ?? {});
     if (u.pathname === "/queue" && req.method === "GET") {
       const next = this.queueProvider?.();

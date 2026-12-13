@@ -19,6 +19,7 @@
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
+    "mermaid": "^12.4.1",
     "typescript": "^7.0.2"
   },
   "type": "module",

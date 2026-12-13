@@ -189,6 +189,7 @@ export function segment(source) {
     const tree = fromMarkdown(body, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
     const ranges = [];
     const tables = [];
+    const htmls = [];
     const pathNow = () => headingStack.filter((h) => h !== undefined);
     const headingStack = [];
     const visit = (n, ctx) => {
@@ -241,6 +242,7 @@ export function segment(source) {
             const e = n.position?.end.offset;
             if (s === undefined || e === undefined)
                 return;
+            htmls.push({ start: fm + s, end: fm + e });
             const path = pathNow();
             for (const run of htmlTextRuns(source, fm + s, fm + e))
                 for (const r of splitSentences(source, run, run.protect))
@@ -298,28 +300,32 @@ export function segment(source) {
         if (to > from)
             into.push({ kind: "text", text: source.slice(from, to) });
     };
-    while (i < statements.length) {
+    // Tables and HTML blocks are groups: their text and statements go into one piece.
+    const groups = [...tables.map((r) => ({ ...r, kind: "table" })), ...htmls.map((r) => ({ ...r, kind: "html" }))].sort((a, b) => a.start - b.start);
+    let g = 0;
+    while (i < statements.length || g < groups.length) {
         const st = statements[i];
-        if (st.table === undefined) {
-            emitText(pieces, pos, st.start);
-            pieces.push({ kind: "stmt", id: st.id });
-            pos = st.end;
-            i++;
+        const gr = groups[g];
+        if (gr && (!st || gr.start <= st.start)) {
+            emitText(pieces, pos, gr.start);
+            const parts = [];
+            let p = gr.start;
+            while (i < statements.length && statements[i].start < gr.end) {
+                emitText(parts, p, statements[i].start);
+                parts.push({ kind: "stmt", id: statements[i].id });
+                p = statements[i].end;
+                i++;
+            }
+            emitText(parts, p, gr.end);
+            pieces.push({ kind: gr.kind, parts });
+            pos = gr.end;
+            g++;
             continue;
         }
-        const t = tables[st.table];
-        emitText(pieces, pos, t.start);
-        const parts = [];
-        let p = t.start;
-        while (i < statements.length && statements[i].table === st.table) {
-            emitText(parts, p, statements[i].start);
-            parts.push({ kind: "stmt", id: statements[i].id });
-            p = statements[i].end;
-            i++;
-        }
-        emitText(parts, p, t.end);
-        pieces.push({ kind: "table", parts });
-        pos = t.end;
+        emitText(pieces, pos, st.start);
+        pieces.push({ kind: "stmt", id: st.id });
+        pos = st.end;
+        i++;
     }
     emitText(pieces, pos, source.length);
     return { source, sourceHash: hashText(source), statements, pieces };
