@@ -29,7 +29,7 @@ interface St {
   comment?: string;
   findings?: Findings;
 }
-type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table"; parts: Piece[] };
+type Piece = { kind: "text"; text: string } | { kind: "stmt"; id: string } | { kind: "table" | "html"; parts: Piece[] };
 declare const __MRGN_VERSION__: string;
 
 interface State {
@@ -354,6 +354,7 @@ function stmtHtml(s: St): string {
   if (s.block === "row") return rowHtml(s);
   if (s.block === "code") {
     const why = (s.reason && s.verdict !== "spike" ? `\n<span class="why">(${esc(s.reason)})</span>` : "") + (noteHtml(s) ? "\n" + noteHtml(s).trim() : "");
+    if (asDiagram(s)) return diagramHtml(s, why);
     if (s.verdict === "amended") return `<span class="old">${esc(s.raw)}</span>\n<span class="new">${esc(s.amendment ?? "")}</span>${why}`;
     return `<span class="c">${esc(s.raw)}</span>${why}`;
   }
@@ -377,24 +378,243 @@ function tableHtml(parts: Piece[]): string {
   return `<table class="md"><thead class="ctx"><tr>${th.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
+function stSpan(s: St): string {
+  return `<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}${asDiagram(s) ? " mmd" : ""}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${describe(s.id)}">${stmtHtml(s)}</span>`;
+}
+
+// ---------- XML-style tags ----------
+
+/** Tags that sit inside a sentence, and tags that never have a closing tag: neither one nests the lines after it. */
+const INLINE_TAGS = new Set("a abbr b bdi bdo br cite code data del dfn em i img ins kbd mark q s samp small span strong sub sup time u var wbr".split(" "));
+const VOID_TAGS = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+const TAG_RE = /<!--[\s\S]*?-->|<\/?([A-Za-z][\w.:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+
+/** Context text with its tags set small and faint, so the words between them carry the page. */
+function tagText(t: string): string {
+  let out = "";
+  let at = 0;
+  for (const m of t.matchAll(TAG_RE)) {
+    out += esc(t.slice(at, m.index)) + `<span class="tg">${esc(m[0])}</span>`;
+    at = m.index! + m[0].length;
+  }
+  return out + esc(t.slice(at));
+}
+
+/** An HTML block lays out line by line only where it starts a line; inside a list item or quote it flows inline. */
+function isBlock(k: number): boolean {
+  const prev = state.pieces[k - 1];
+  return !prev || (prev.kind === "text" ? /\n[ \t]*$/.test(prev.text) : prev.kind === "table");
+}
+
+/**
+ * A raw HTML block, such as the XML-style tags of a prompt file. Each source line is one line on the
+ * page, indented by how deep its tags nest (or by the source's own indent, where the author indented),
+ * with a hanging indent so wrapped text stays under its line. The source itself is untouched.
+ */
+function htmlBlock(parts: Piece[], block: boolean): string {
+  if (!block)
+    return parts.map((p) => (p.kind === "text" ? `<span class="ctx">${tagText(p.text)}</span>` : p.kind === "stmt" ? stSpan(byId.get(p.id)!) : "")).join("");
+  type Line = { html: string; ctx: string; lead: string; stmtFirst: boolean };
+  const lines: Line[] = [{ html: "", ctx: "", lead: "", stmtFirst: false }];
+  for (const p of parts) {
+    if (p.kind === "text")
+      p.text.split("\n").forEach((seg, j) => {
+        if (j) lines.push({ html: "", ctx: "", lead: "", stmtFirst: false });
+        const l = lines[lines.length - 1];
+        if (!l.html && !l.ctx) {
+          l.lead = /^[ \t]*/.exec(seg)![0];
+          seg = seg.slice(l.lead.length);
+        }
+        l.ctx += seg;
+        if (seg) l.html += `<span class="ctx">${tagText(seg)}</span>`;
+      });
+    else if (p.kind === "stmt") {
+      const l = lines[lines.length - 1];
+      if (!l.html) l.stmtFirst = true;
+      l.html += stSpan(byId.get(p.id)!);
+    }
+  }
+  const authored = lines.slice(1).some((l) => l.lead);
+  let depth = 0;
+  const out = lines.map((l) => {
+    const d = Math.max(0, depth - (!l.stmtFirst && /^<\//.test(l.ctx) ? 1 : 0));
+    for (const m of l.ctx.matchAll(TAG_RE)) {
+      const name = m[1]?.toLowerCase();
+      if (!name || INLINE_TAGS.has(name) || VOID_TAGS.has(name) || m[0].endsWith("/>")) continue;
+      depth = m[0][1] === "/" ? Math.max(0, depth - 1) : depth + 1;
+    }
+    const pad = authored ? [...l.lead].reduce((w, c) => w + (c === "\t" ? 4 : 1), 0) : 2 * d;
+    return `<div class="xl"${pad ? ` style="padding-left:${pad}ch"` : ""}>${l.html || "<br>"}</div>`;
+  });
+  return `<div class="xml">${out.join("")}</div>`;
+}
+
+// ---------- Mermaid diagrams ----------
+
+/** A fenced code block whose info string is mermaid. */
+function isMermaid(s: St): boolean {
+  return s.block === "code" && /^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b/i.test(s.raw);
+}
+
+/** The diagram source: the code block without its fences. */
+function mermaidSource(raw: string): string {
+  const lines = raw.replace(/\s+$/, "").split("\n");
+  if (/^[ \t]*(`{3,}|~{3,})/.test(lines[0] ?? "")) lines.shift();
+  if (lines.length && /^[ \t]*(`{3,}|~{3,})[ \t]*$/.test(lines[lines.length - 1])) lines.pop();
+  return lines.join("\n");
+}
+
+/** Diagrams the reviewer switched to their source with V. */
+const sourceShown = new Set<string>();
+/** Mermaid comes from the review server on first use; an MCP host's inline view shows the source. */
+let mermaidLib: Promise<MermaidApi> | null = null;
+let mermaidFailed = false;
+type MermaidApi = { initialize(c: object): void; render(id: string, src: string): Promise<{ svg: string }> };
+const drawn = new Map<string, string | Error>();
+let diagramSeq = 0;
+
+function diagramsOn(): boolean {
+  return backend?.mode === "http" && !mermaidFailed;
+}
+
+function asDiagram(s: St): boolean {
+  return isMermaid(s) && diagramsOn() && !sourceShown.has(s.id);
+}
+
+function loadMermaid(): Promise<MermaidApi> {
+  mermaidLib ??= new Promise<MermaidApi>((res, rej) => {
+    const tag = document.createElement("script");
+    tag.src = "/vendor/mermaid.min.js";
+    tag.onload = () => ((window as unknown as { mermaid?: MermaidApi }).mermaid ? res((window as unknown as { mermaid: MermaidApi }).mermaid) : rej(new Error("no mermaid")));
+    tag.onerror = () => rej(new Error("could not load mermaid"));
+    document.head.append(tag);
+  });
+  return mermaidLib;
+}
+
+/** The page's colours and font, so a diagram reads like the text around it, in light and dark. */
+function diagramTheme(): { key: string; config: object } {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n: string) => cs.getPropertyValue(n).trim();
+  const bg = v("--bg");
+  const ink = v("--ink");
+  const soft = v("--soft");
+  const font = getComputedStyle(document.body).fontFamily;
+  // Edge labels sit on the focused block's tint: blend it over the page to a solid colour.
+  const c = document.createElement("canvas").getContext("2d")!;
+  c.fillStyle = bg;
+  c.fillRect(0, 0, 1, 1);
+  c.fillStyle = v("--sel");
+  c.fillRect(0, 0, 1, 1);
+  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+  const label = `rgb(${r},${g},${b})`;
+  const dark = document.documentElement.dataset.theme === "dark" || (document.documentElement.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  return {
+    key: colourKey(),
+    config: {
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: "base",
+      fontFamily: font,
+      flowchart: { curve: "basis", padding: 14, nodeSpacing: 34, rankSpacing: 42 },
+      themeVariables: {
+        darkMode: dark, background: bg, primaryColor: bg, primaryBorderColor: soft, primaryTextColor: ink, lineColor: soft,
+        secondaryColor: bg, tertiaryColor: bg, edgeLabelBackground: label, fontSize: "15px", textColor: ink, nodeTextColor: ink, clusterBkg: bg,
+      },
+    },
+  };
+}
+
+let themeKey = "";
+/** Changes with the page's colours. */
+function colourKey(): string {
+  const cs = getComputedStyle(document.documentElement);
+  return cs.getPropertyValue("--bg").trim() + cs.getPropertyValue("--ink").trim();
+}
+/** Render one diagram source; results are kept per theme. */
+async function drawDiagram(src: string): Promise<string | Error> {
+  const lib = await loadMermaid();
+  const t = diagramTheme();
+  if (t.key !== themeKey) {
+    themeKey = t.key;
+    drawn.clear();
+    lib.initialize(t.config);
+  }
+  const hit = drawn.get(src);
+  if (hit) return hit;
+  let out: string | Error;
+  try {
+    out = (await lib.render(`mrgn-diagram-${++diagramSeq}`, src)).svg;
+  } catch (e) {
+    out = e instanceof Error ? e : new Error(String(e));
+    document.getElementById(`dmrgn-diagram-${diagramSeq}`)?.remove(); // mermaid leaves its scratch element behind on errors
+  }
+  drawn.set(src, out);
+  return out;
+}
+
+/** Fill in every diagram on the page that has not been drawn yet. */
+function drawDiagrams(): void {
+  if (!diagramsOn()) return;
+  for (const box of docEl.querySelectorAll<HTMLElement>(".st.mmd .dia:not(.ok)")) {
+    const src = box.dataset.src ?? "";
+    box.classList.add("ok");
+    drawDiagram(src).then(
+      (out) => {
+        if (!box.isConnected) return;
+        if (out instanceof Error) {
+          box.innerHTML = `<span class="derr">This diagram did not draw: ${esc(out.message.split("\n")[0])}</span><span class="c">${esc(src)}</span>`;
+          box.classList.add("bad");
+        } else box.innerHTML = out;
+        gutter();
+      },
+      () => {
+        // No Mermaid (offline, or an older server): show every diagram as its source.
+        mermaidFailed = true;
+        for (const id of order) if (isMermaid(byId.get(id)!)) rerender(id);
+      },
+    );
+  }
+}
+
+/** Redraw diagrams when the theme changes. */
+function watchTheme(): void {
+  const again = () => {
+    if (!diagramsOn()) return;
+    for (const id of order) if (isMermaid(byId.get(id)!)) rerender(id);
+  };
+  new MutationObserver(again).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", again);
+}
+
+function diagramHtml(s: St, why: string): string {
+  const src = mermaidSource(s.verdict === "amended" ? (s.amendment ?? s.raw) : s.raw);
+  const hit = themeKey === colourKey() && drawn.get(src);
+  const inner = typeof hit === "string" ? hit : "";
+  const what = s.verdict === "amended" ? "mermaid, amended" : s.verdict === "declined" ? "mermaid, declined" : "mermaid";
+  return `<span class="dia${inner ? " ok" : ""}" data-src="${esc(src)}">${inner}</span><span class="dmeta"><span>${what}</span><span><kbd>V</kbd> source&nbsp;&nbsp;<kbd>E</kbd> amend the source</span></span>${why}`;
+}
+
 function render(): void {
   const html: string[] = [];
   const pieces = state.pieces;
   for (let k = 0; k < pieces.length; k++) {
     const p = pieces[k];
     if (p.kind === "table") html.push(tableHtml(p.parts));
+    else if (p.kind === "html") html.push(htmlBlock(p.parts, isBlock(k)));
     else if (p.kind === "text") {
-      // A table is a block: drop the line breaks that touch it.
+      // A table is a block: drop the line breaks that touch it. An HTML block that starts a line is one too, but it has no
+      // margins: keep the blank line before it, and drop the line break that only ends its last line.
       let t = p.text;
       if (pieces[k + 1]?.kind === "table") t = t.replace(/\n[ \t]*$/, "");
-      if (pieces[k - 1]?.kind === "table") t = t.replace(/^\n/, "");
+      if (pieces[k - 1]?.kind === "table" || (pieces[k - 1]?.kind === "html" && isBlock(k - 1))) t = t.replace(/^\n/, "");
       html.push(`<span class="ctx">${contextText(t)}</span>`);
     } else {
-      const s = byId.get(p.id)!;
-      html.push(`<span class="st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(s.id)}" data-id="${s.id}" tabindex="-1" aria-description="${describe(s.id)}">${stmtHtml(s)}</span>`);
+      html.push(stSpan(byId.get(p.id)!));
     }
   }
   docEl.innerHTML = html.join("");
+  drawDiagrams();
   gutter();
   $("empty").style.display = order.length ? "none" : "block";
   if (!order.length) $("empty").textContent = "No statements to review in this document.";
@@ -456,10 +676,11 @@ function rerender(id: string): void {
   const e = el(id);
   if (!e) return;
   e.setAttribute("aria-description", describe(id));
-  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${roundCls(id)}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
+  e.className = `st ${s.verdict}${s.block === "code" ? " code" : ""}${asDiagram(s) ? " mmd" : ""}${roundCls(id)}${id === order[cur] ? " cur" : ""}${anchor !== null && selection().includes(id) ? " sel" : ""}`;
   gutter();
   if (s.block === "row") return void (e.innerHTML = rowHtml(s));
   e.innerHTML = stmtHtml(s);
+  drawDiagrams();
 }
 
 /** How a verdict is read out: assistive tech hears it with the statement, and when it changes. */
@@ -813,7 +1034,34 @@ function amendInPlace(s: St): Promise<string | null> {
       ta.wrap = "off";
     }
     const hint = code ? `${MOD}Enter save · Enter new line · Esc cancel` : "Enter save · ⇧Enter new line · Esc cancel";
-    const remove = placeAfter(e, editorBox(ta, hint));
+    const box = editorBox(ta, hint);
+    // A diagram is amended as source, with the drawing following as you type.
+    if (isMermaid(s) && diagramsOn()) {
+      const pre = document.createElement("div");
+      pre.className = "dpre";
+      pre.innerHTML = `<div class="live">preview</div><div class="dia"></div>`;
+      const dia = pre.querySelector<HTMLElement>(".dia")!;
+      let timer = 0;
+      let seq = 0;
+      const draw = () => {
+        const n = ++seq;
+        void drawDiagram(mermaidSource(ta.value)).then((out) => {
+          if (n !== seq) return;
+          if (out instanceof Error) pre.querySelector(".live")!.textContent = `preview: ${out.message.split("\n")[0]}`;
+          else {
+            pre.querySelector(".live")!.textContent = "preview";
+            dia.innerHTML = out;
+          }
+        }, () => pre.remove());
+      };
+      ta.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = window.setTimeout(draw, 250);
+      });
+      draw();
+      box.append(pre);
+    }
+    const remove = placeAfter(e, box);
     const fit = () => {
       ta.style.height = "auto";
       ta.style.height = ta.scrollHeight + "px";
@@ -821,7 +1069,10 @@ function amendInPlace(s: St): Promise<string | null> {
     fit();
     ta.addEventListener("input", fit);
     ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+    // In a fenced block the caret goes before the closing fence, at the end of the last line of code.
+    const fence = code ? /\n[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(ta.value) : null;
+    const at = fence ? fence.index : ta.value.length;
+    ta.setSelectionRange(at, at);
     const done = (v: string | null) => {
       remove();
       e.style.display = "";
@@ -1105,6 +1356,14 @@ async function onKey(ev: KeyboardEvent): Promise<void> {
       const reason = await askReason(el(s.id)!, s.reason ?? "");
       if (reason !== null) apply([s.id], s.verdict, s.amendment, reason);
       return focusCur();
+    }
+    case "v": {
+      if (!isMermaid(s)) return toast("V switches a Mermaid diagram between the drawing and its source");
+      if (!diagramsOn()) return toast(backend.mode === "mcp" ? "Diagrams are drawn in the browser review; here you see the source" : "Mermaid did not load; diagrams show their source");
+      ev.preventDefault();
+      if (!sourceShown.delete(s.id)) sourceShown.add(s.id);
+      rerender(s.id);
+      return focusCur(false);
     }
     case "x":
     case "Backspace":
@@ -1796,7 +2055,7 @@ async function boot(): Promise<void> {
   backend = b?.api ? httpBackend(b.api) : await mcpBackend();
   state = await backend.load();
   byId = new Map(state.statements.map((s) => [s.id, s]));
-  const flat = (ps: Piece[]): string[] => ps.flatMap((p) => (p.kind === "stmt" ? [p.id] : p.kind === "table" ? flat(p.parts) : []));
+  const flat = (ps: Piece[]): string[] => ps.flatMap((p) => (p.kind === "stmt" ? [p.id] : p.kind === "table" || p.kind === "html" ? flat(p.parts) : []));
   order = flat(state.pieces);
   document.title = `${state.file} · mrgn`;
   state.spikes ??= [];
@@ -1804,6 +2063,7 @@ async function boot(): Promise<void> {
   const resume = state.cursor ? order.indexOf(state.cursor) : -1;
   cur = resume >= 0 ? resume : firstPending >= 0 ? firstPending : 0;
   render();
+  watchTheme();
   wireDialogs();
   refocus();
   new ResizeObserver(gutter).observe(docEl);

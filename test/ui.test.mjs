@@ -519,3 +519,62 @@ test("a diagram in a code block keeps its columns: strict monospace, no wrapping
     p.kill();
   }
 });
+
+test("XML-style tags: one line per source line, nested lines indented, tags small and faint", { skip: !chromium && "Playwright not installed" }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "mrgn-ui-"));
+  const file = join(home, "prompt.md");
+  writeFileSync(file, "# Guide\n\nIntro.\n\n<examples>\n<yes>\n<goal>Test four apps</goal>\n<why>Several activities. Four systems.</why>\n</yes>\n</examples>\n\nOutro.\n");
+  const { p, url } = start(file, home);
+  const browser = await chromium.launch();
+  try {
+    const pg = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    await pg.goto(await url);
+    await pg.waitForSelector(".xml");
+    const lines = await pg.$$eval(".xml .xl", (ls) => ls.map((l) => ({ t: l.textContent, pad: l.style.paddingLeft })));
+    assert.deepEqual(lines, [
+      { t: "<examples>", pad: "" },
+      { t: "<yes>", pad: "2ch" },
+      { t: "<goal>Test four apps</goal>", pad: "4ch" },
+      { t: "<why>Several activities. Four systems.</why>", pad: "4ch" },
+      { t: "</yes>", pad: "2ch" },
+      { t: "</examples>", pad: "" },
+    ]);
+    const tag = await pg.$eval(".xml .tg", (e) => ({ font: getComputedStyle(e).fontFamily, size: parseFloat(getComputedStyle(e).fontSize) }));
+    const body = await pg.$eval(".xml .st", (e) => parseFloat(getComputedStyle(e).fontSize));
+    assert.ok(tag.size < body, "tags are smaller than the text");
+    assert.equal(await pg.$$eval(".xml .st", (e) => e.length), 3, "the text between the tags is reviewed sentence by sentence");
+  } finally {
+    await browser.close();
+    p.kill();
+  }
+});
+
+test("a Mermaid block is drawn in place; V shows its source; E amends the source with a live preview", { skip: !chromium && "Playwright not installed" }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "mrgn-ui-"));
+  const file = join(home, "flow.md");
+  writeFileSync(file, "# Flow\n\nThe router picks a guide.\n\n```mermaid\nflowchart LR\n  A[Goal] --> B[Guide]\n```\n\nThen it stops.\n");
+  const { p, url } = start(file, home);
+  const browser = await chromium.launch();
+  try {
+    const pg = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    await pg.goto(await url);
+    await pg.waitForSelector(".st.mmd .dia svg", { timeout: 15000 });
+    assert.match(await pg.textContent(".st.mmd .dia svg"), /Goal[\s\S]*Guide/);
+    await pg.keyboard.press("j");
+    await pg.keyboard.press("v");
+    await pg.waitForSelector(".st.code:not(.mmd)");
+    assert.match(await pg.textContent(".st.code"), /^```mermaid\nflowchart LR/);
+    await pg.keyboard.press("v");
+    await pg.waitForSelector(".st.mmd .dia svg");
+    await pg.keyboard.press("e");
+    const ta = await pg.waitForSelector("textarea.edit.code");
+    assert.ok(await ta.evaluate((e) => e.value.slice(e.selectionStart) === "\n```"), "the caret starts before the closing fence");
+    await pg.keyboard.type("\n  B --> C[Done]");
+    await pg.waitForFunction(() => /Done/.test(document.querySelector(".dpre .dia")?.textContent ?? ""), null, { timeout: 15000 });
+    await pg.keyboard.press("Control+Enter");
+    await pg.waitForFunction(() => /Done/.test(document.querySelector(".st.mmd.amended .dia")?.textContent ?? ""), null, { timeout: 15000 });
+  } finally {
+    await browser.close();
+    p.kill();
+  }
+});

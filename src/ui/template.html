@@ -65,6 +65,28 @@ tr.st.amended { text-decoration: none; }
 .st.code { display: inline-block; width: calc(100% + 20px); overflow-x: auto; vertical-align: top; padding: 6px 10px; margin: -6px -10px; border-radius: 4px; }
 textarea.edit.code { overflow-x: auto; padding: 6px 10px; }
 .st.code.cur { background: var(--sel); }
+/* XML-style tags (prompt files): each source line is a line, nested lines indented, the tags small and faint. */
+.xml { margin: 0; }
+.xl { padding-left: 0; }
+.tg { font-family: var(--mono); font-size: .8125rem; font-variant-ligatures: none; color: color-mix(in srgb, var(--faint) var(--k), var(--bg)); }
+.xl .tg { margin: 0 .3em; }
+.xl > .ctx:first-child > .tg:first-child { margin-left: 0; }
+/* A Mermaid diagram: drawn in place, one item; V shows its source, E amends the source with a live preview. */
+.st.code.mmd { display: block; white-space: normal; font-family: var(--font); padding: 14px 10px; margin: -14px -10px; border-radius: 6px; overflow-x: auto; }
+.st.mmd .dia { display: flex; justify-content: center; min-height: 3em; }
+.st.mmd .dia svg, .dpre .dia svg { max-width: 100%; height: auto; }
+.st.mmd .dia svg *, .dpre .dia svg * { filter: none !important; }
+.st.mmd.pending:not(.cur) .dia { opacity: .78; }
+.st.mmd.declined .dia { opacity: .32; }
+.st.mmd .dia.bad { display: block; font-family: var(--mono); font-size: .9375rem; line-height: 1.4; white-space: pre; }
+.st.mmd .derr { display: block; font-family: var(--font); font-size: .8125rem; font-style: italic; color: var(--soft); white-space: normal; margin-bottom: 6px; }
+.st.mmd .dmeta { display: none; justify-content: space-between; gap: 2em; font-size: .75rem; line-height: 1.4; color: var(--soft); margin-top: .7em; }
+.st.mmd.cur .dmeta { display: flex; }
+.st.mmd .dmeta kbd { font-family: inherit; color: var(--accent); }
+.st.mmd.cur .why { display: block; font-size: .9375rem; margin-top: .4em; }
+.dpre { margin: 4px 0 10px; }
+.dpre .live { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); margin: 0 0 .4em 4px; }
+.dpre .dia { display: flex; justify-content: center; }
 .st .note { color: color-mix(in srgb, var(--accent) var(--k), var(--bg)); font-style: italic; text-decoration: none; }
 .st .note .t { display: none; }
 .st.cur .note .t { display: inline; }
@@ -308,6 +330,7 @@ body.done #bar, body.done #toast { display: none; }
   <div><kbd>D</kbd><span>decline <span class="muted">a reason if you like, Enter declines, Esc cancels</span></span></div>
   <div><kbd>E</kbd><span>amend <span class="muted">rewrite in place; Enter saves (in code ⌘/Ctrl+Enter); Esc cancels</span></span></div>
   <div><kbd>X</kbd>back to pending</div>
+  <div><kbd>V</kbd><span>diagram or source <span class="muted">for a Mermaid diagram</span></span></div>
   <div><kbd>U</kbd>undo</div>
   </section>
   <section>

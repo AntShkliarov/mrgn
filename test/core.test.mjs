@@ -107,8 +107,13 @@ test("text inside XML-style tags is reviewable; the tags stay as they are", () =
     seg.statements.map((s) => s.raw),
     ["Intro.", "Testing for four apps", "Too large: split it.", "List the guides.", "Be <b>brief</b>, always.", "Use plain words"],
   );
-  const joined = seg.pieces.map((p) => (p.kind === "text" ? p.text : seg.statements.find((s) => s.id === p.id).raw)).join("");
-  assert.equal(joined, src, "pieces rebuild the source exactly");
+  const join = (ps) => ps.map((p) => (p.kind === "text" ? p.text : p.parts ? join(p.parts) : seg.statements.find((s) => s.id === p.id).raw)).join("");
+  assert.equal(join(seg.pieces), src, "pieces rebuild the source exactly");
+  // Each HTML block is one piece that holds its tags and the statements between them.
+  const html = seg.pieces.filter((p) => p.kind === "html");
+  assert.equal(html.length, 3);
+  assert.ok(html[0].parts[0].text.startsWith("<examples>\n<yes>\n<goal>"));
+  assert.equal(html[0].parts.filter((p) => p.kind === "stmt").length, 3);
   const [, goal, , list] = seg.statements;
   const marked = renderCritic(seg, { [goal.id]: { verdict: "amended", amendment: "Testing for one app" }, [list.id]: { verdict: "declined" } });
   assert.ok(marked.includes("<goal>{~~Testing for four apps~>Testing for one app~~}</goal>"));
